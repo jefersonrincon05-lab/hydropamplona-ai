@@ -395,3 +395,28 @@ button.city-card-head { cursor: pointer; }
   .city-version, .city-credits { display: none; }
   .city-info, .city-layers, .city-measure { left: 12px; right: 12px; width: auto; transform: none; top: auto; bottom: 44px; max-height: 55%; overflow: auto; }
 }
+
+/* Mapa base OSM: tono atenuado y versión oscura por filtro, sin servicios con clave */
+.osm-light { filter: saturate(0.55) brightness(1.04); }
+.osm-dark { filter: invert(1) hue-rotate(180deg) brightness(0.82) saturate(0.4); }
+.city-rain-button { display: inline-flex; align-items: center; gap: 6px; height: 31px; border: 0; border-radius: 8px; padding: 0 11px; background: #1d64c4; color: #fff; font: 700 12px inherit; box-shadow: 0 1px 4px #0d294533; cursor: pointer; }
+.city-rain-button.active { background: #16378f; }
+.city-sim { top: 54px; left: 12px; width: 340px; max-height: calc(100% - 110px); overflow: auto; z-index: 4; }
+.city-sim .city-field input[type="range"] { width: 100%; }
+.city-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.city-chips button { border: 1px solid #c9d6e0; background: #fff; border-radius: 999px; padding: 2px 8px; font: 600 11px inherit; cursor: pointer; }
+.city-chips button.active { background: #1d64c4; border-color: #1d64c4; color: #fff; }
+.city-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.city-row label, .city-inline { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; }
+.city-row select, .city-inline select { padding: 2px 4px; border-radius: 5px; border: 1px solid #c9d6e0; font: inherit; }
+.city-actions button { display: inline-flex; align-items: center; gap: 5px; }
+.city-actions button.secondary { background: #e8eef3; color: #17283b; }
+.city-actions button:disabled { opacity: .6; cursor: wait; }
+.city-sim dl { margin-top: 8px; }
+.city-assumptions { margin-top: 8px; font-size: 11.5px; color: #34495e; }
+.city-assumptions summary { cursor: pointer; font-weight: 700; color: #078378; }
+.city-assumptions ul { padding-left: 16px; margin: 4px 0; }
+.city-catchment { margin-top: 8px; padding-top: 8px; border-top: 1px solid #e1e9ef; }
+.city-catchment p { margin: 0 0 4px; }
+.city-info { max-height: calc(100% - 110px); overflow: auto; }
+.city-sim ~ .city-legend { display: none; }

@@ -484,8 +484,12 @@ def analyze_dem(contents: bytes, condition: bool = True, streams_wkb: bytes | No
     }
 
 
-def _contributing_cells(downstream: np.ndarray, row: int, column: int) -> np.ndarray:
-    """Invierte los enlaces D8 y visita todas las celdas aguas arriba."""
+def _contributing_cells(downstream: np.ndarray, row: int, column: int, with_order: bool = False):
+    """Invierte los enlaces D8 y visita todas las celdas aguas arriba.
+
+    Con ``with_order`` devuelve también el orden de visita (cada celda después de la celda
+    a la que drena), útil para acumular longitudes de flujo.
+    """
     flat = downstream.ravel()
     connected = np.flatnonzero(flat >= 0)
     upstream = csr_matrix(
@@ -496,7 +500,67 @@ def _contributing_cells(downstream: np.ndarray, row: int, column: int) -> np.nda
     cells = breadth_first_order(upstream, outlet, directed=True, return_predecessors=False)
     mask = np.zeros(flat.size, dtype=bool)
     mask[cells] = True
-    return mask.reshape(downstream.shape)
+    mask = mask.reshape(downstream.shape)
+    return (mask, cells) if with_order else mask
+
+
+def _snap_to_accumulation(terrain: "Terrain", row: int, column: int, radius_m: float) -> tuple[int, int]:
+    """Celda de mayor área contribuyente dentro de un radio (desempate: la más cercana).
+
+    Equivale al ajuste del punto de salida de r.water.outlet/«snap pour point»: evita que un
+    clic sobre una calle o un talud genere una cuenca de pocas celdas junto al cauce.
+    """
+    cell = math.sqrt(abs(terrain.transform.determinant))
+    reach = int(math.floor(radius_m / cell))
+    if reach < 1:
+        return row, column
+    height, width = terrain.accumulation.shape
+    r0, r1 = max(0, row - reach), min(height, row + reach + 1)
+    c0, c1 = max(0, column - reach), min(width, column + reach + 1)
+    rows, columns = np.mgrid[r0:r1, c0:c1]
+    distance = np.hypot(rows - row, columns - column) * cell
+    window = terrain.accumulation[r0:r1, c0:c1].astype(float)
+    valid = (distance <= radius_m) & np.isfinite(terrain.elevation[r0:r1, c0:c1])
+    if not valid.any():
+        return row, column
+    score = np.where(valid, window, -np.inf)
+    best = np.flatnonzero(score.ravel() == score.max())
+    choice = best[np.argmin(distance.ravel()[best])]
+    return int(rows.ravel()[choice]), int(columns.ravel()[choice])
+
+
+def _morphometry(terrain: "Terrain", mask: np.ndarray, order: np.ndarray, basin_projected) -> dict:
+    """Parámetros morfométricos de la cuenca en el CRS proyectado del DEM."""
+    cell = math.sqrt(abs(terrain.transform.determinant))
+    width = mask.shape[1]
+    flat_down = terrain.downstream.ravel()
+    length = np.zeros(mask.size)
+    for index in order[1:]:  # El orden visita cada celda después de su celda receptora.
+        target = flat_down[index]
+        diagonal = (index // width != target // width) and (index % width != target % width)
+        length[index] = length[target] + cell * (math.sqrt(2) if diagonal else 1.0)
+    elevation = terrain.elevation
+    values = elevation[mask]
+    gy, gx = np.gradient(np.where(np.isfinite(elevation), elevation, np.nan), cell)
+    slope = np.hypot(gx, gy)[mask]
+    area_m2 = float(mask.sum()) * cell * cell
+    perimeter = float(basin_projected.length)
+    longest = float(length.max())
+    return {
+        "perimetro_km": perimeter / 1000,
+        "coeficiente_compacidad_gravelius": 0.282 * perimeter / math.sqrt(area_m2) if area_m2 else None,
+        "factor_forma_horton": area_m2 / longest**2 if longest else None,
+        "longitud_maxima_flujo_km": longest / 1000,
+        "cota_maxima_m": float(np.nanmax(values)),
+        "cota_minima_m": float(np.nanmin(values)),
+        "cota_media_m": float(np.nanmean(values)),
+        "pendiente_media_cuenca_pct": float(np.nanmean(slope) * 100),
+        "pendiente_media_cauce_pct": float((np.nanmax(values) - np.nanmin(values)) / longest * 100) if longest else None,
+        "nota": ("Calculado sobre el DEM sin acondicionar dentro de la máscara D8. La longitud de flujo "
+                 "sigue las celdas D8 (sobreestima ligeramente en diagonales). La pendiente del cauce es "
+                 "el desnivel total entre la longitud máxima de flujo. El perímetro sigue el borde escalonado "
+                 "de las celdas, por lo que el coeficiente de Gravelius queda sobrestimado (hasta ≈ 4/π)."),
+    }
 
 
 def _polygon_parts(geometry):
@@ -508,7 +572,8 @@ def _polygon_parts(geometry):
 
 
 def delineate_catchment(contents: bytes, longitude: float, latitude: float, condition: bool = True,
-                        streams_wkb: bytes | None = None, burn_depth_m: float = 0.0) -> dict:
+                        streams_wkb: bytes | None = None, burn_depth_m: float = 0.0,
+                        snap_radius_m: float = 0.0) -> dict:
     """Delimita las celdas D8 que drenan al punto de salida seleccionado.
 
     La búsqueda inversa parte de la celda que contiene el punto introducido.
@@ -531,8 +596,12 @@ def delineate_catchment(contents: bytes, longitude: float, latitude: float, cond
     row, column = math.floor(row_fraction), math.floor(column_fraction)
     if not np.isfinite(terrain.elevation[row, column]):
         raise ValueError("El punto de salida cae en una celda sin datos en el DEM.")
+    if not (math.isfinite(snap_radius_m) and 0 <= snap_radius_m <= 500):
+        raise ValueError("El radio de ajuste debe estar entre 0 y 500 m.")
+    clicked_row, clicked_column = row, column
+    row, column = _snap_to_accumulation(terrain, row, column, snap_radius_m)
 
-    mask = _contributing_cells(terrain.downstream, row, column)
+    mask, order = _contributing_cells(terrain.downstream, row, column, with_order=True)
     cells = int(mask.sum())
     area_km2 = float(cells * abs(terrain.transform.determinant) / 1e6)
     touches_dem_edge = bool(mask[0].any() or mask[-1].any() or mask[:, 0].any() or mask[:, -1].any())
@@ -544,7 +613,8 @@ def delineate_catchment(contents: bytes, longitude: float, latitude: float, cond
         for geometry, _ in shapes(mask.astype(np.uint8), mask=mask, connectivity=4, transform=terrain.transform)
         for part in _polygon_parts(make_valid(shape(geometry)))
     ]
-    basin = orient_polygons(transform_geometry(to_geo.transform, unary_union(parts)))
+    projected = unary_union(parts)
+    basin = orient_polygons(transform_geometry(to_geo.transform, projected))
     center_x, center_y = _positions(terrain.transform, column, row)
     outlet_longitude, outlet_latitude = to_geo.transform(center_x, center_y)
     return {
@@ -561,7 +631,10 @@ def delineate_catchment(contents: bytes, longitude: float, latitude: float, cond
             "snap_distance_m": math.hypot(x - center_x, y - center_y),
             "row": row,
             "column": column,
+            "snap_radius_m": snap_radius_m,
+            "moved_to_higher_accumulation": (row, column) != (clicked_row, clicked_column),
         },
+        "morphometry": _morphometry(terrain, mask, order, projected),
         "area_km2": area_km2,
         "cells": cells,
         "crs": terrain.crs.to_string(),
@@ -570,8 +643,9 @@ def delineate_catchment(contents: bytes, longitude: float, latitude: float, cond
         "method": "Trazado inverso sobre la dirección de flujo D8",
         "conditioning": terrain.conditioning,
         "limitations": (
-            "La salida se ajusta al centro de la celda que contiene el punto, sin desplazarla al "
-            "cauce más cercano. "
+            ("La salida se ajusta al centro de la celda que contiene el punto, sin desplazarla al "
+             "cauce más cercano. " if snap_radius_m <= 0 else
+             f"La salida se desplaza a la celda de mayor área contribuyente en un radio de {snap_radius_m:g} m. ")
             + ("El DEM se acondicionó (relleno de depresiones con ε y, si hay cauces, quema), así "
                "que las depresiones y mesetas drenan hacia su punto de desborde; una depresión real "
                "(cerrada) también se trata como drenante. " if terrain.conditioning["conditioned"]

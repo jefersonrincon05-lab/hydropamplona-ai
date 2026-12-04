@@ -56,7 +56,9 @@ interface Layers {
 const palette = ['#35b9aa', '#6ca7c8', '#7771c5', '#e1ac60', '#ad7cbd', '#52ab75']
 const rainPalette = ['#b3e6ed', '#6dc5d6', '#37a5bd', '#317fa4', '#4465a4', '#50478d']
 const differenceColors = { decrease: '#2476a3', neutral: '#eaedf0', increase: '#bd4a28' }
-const baseAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>'
+// Teselas estándar de OpenStreetMap: no requieren clave (los mosaicos de CARTO ahora exigen una
+// y, sin ella, superponen la marca «API key required»). Política de uso: tile.openstreetmap.org.
+const baseAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">colaboradores de OpenStreetMap</a>'
 
 export default function MapPanel(props: Props) {
   const {
@@ -101,8 +103,8 @@ export default function MapPanel(props: Props) {
   useEffect(() => {
     if (!map.current) return
     const layer = L.tileLayer(
-      `https://{s}.basemaps.cartocdn.com/${dark ? 'dark_all' : 'rastertiles/voyager'}/{z}/{x}/{y}{r}.png`,
-      { subdomains: 'abcd', attribution: baseAttribution, crossOrigin: true, maxZoom: 20 },
+      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      { attribution: baseAttribution, crossOrigin: true, maxZoom: 19, className: dark ? 'osm-dark' : 'osm-light' },
     ).addTo(map.current)
     layer.on('tileerror', () => setBaseError(true))
     layer.on('tileload', () => setBaseError(false))

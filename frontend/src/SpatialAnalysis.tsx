@@ -14,6 +14,18 @@ export interface Catchment {
   touches_dem_edge: boolean
   touches_nodata: boolean
   dem: { source: 'municipio' | 'cabecera' | 'archivo'; description: string }
+  morphometry?: {
+    perimetro_km: number
+    coeficiente_compacidad_gravelius: number | null
+    factor_forma_horton: number | null
+    longitud_maxima_flujo_km: number
+    cota_maxima_m: number
+    cota_minima_m: number
+    cota_media_m: number
+    pendiente_media_cuenca_pct: number
+    pendiente_media_cauce_pct: number | null
+    nota: string
+  }
 }
 
 interface Metrics {

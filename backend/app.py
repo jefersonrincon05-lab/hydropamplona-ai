@@ -436,6 +436,7 @@ def terrain_catchment(
     latitude: float = Query(ge=-90, le=90),
     fuente: DemSource = Query(default="municipio"),
     acondicionar: bool = Query(default=True),
+    ajuste_m: float = Query(default=0.0, ge=0, le=500),
     file: UploadFile | None = File(default=None),
 ):
     from .terrain import delineate_catchment
@@ -444,8 +445,76 @@ def terrain_catchment(
         contents, options = default_dem(fuente).read_bytes(), routing_options(fuente, acondicionar)
     else:
         contents, options = read_upload(file, 32 * 1024**2), routing_options(None, acondicionar)
-    result = delineate_catchment(contents, longitude, latitude, **options)
+    result = delineate_catchment(contents, longitude, latitude, snap_radius_m=ajuste_m, **options)
     return {**result, "dem": dem_metadata(fuente if file is None else None)}
+
+
+def _simulation_grid():
+    from .simulation import simulation_grid
+    options = routing_options("cabecera", True)
+    return simulation_grid(str(default_dem("cabecera")), str(DATA / "ciudad3d"),
+                           options["streams_wkb"], options["burn_depth_m"])
+
+
+@app.get("/api/simulacion/malla", include_in_schema=False)
+def simulation_mesh():
+    """Malla binaria de la simulación (ver backend/simulation.py, grid_bytes)."""
+    from .simulation import grid_bytes
+    grid = _simulation_grid()
+    return Response(grid_bytes(grid), media_type="application/octet-stream", headers={
+        "X-Filas": str(grid["rows"]), "X-Columnas": str(grid["columns"]), "Cache-Control": "public, max-age=3600",
+    })
+
+
+@app.get("/api/simulacion/lluvia")
+def simulation_rain(
+    precipitacion_mm: float = Query(default=42, gt=0, le=500),
+    duracion_min: float = Query(default=60, ge=5, le=1440),
+    humedad: Literal["dry", "normal", "wet"] = Query(default="normal"),
+):
+    """Tabla de exceso SCS-CN por CN e intervalo para animar la escorrentía en Ciudad 3D."""
+    from .simulation import rain_event
+    return rain_event(_simulation_grid(), precipitacion_mm, duracion_min, humedad)
+
+
+GLOBAL_WATERSHED_URL = "https://mghydro.com/app/watershed_api"
+
+
+@lru_cache(maxsize=64)
+def _global_watershed(longitude: float, latitude: float) -> dict:
+    import urllib.parse
+    import urllib.request
+
+    from pyproj import Geod
+    from shapely.geometry import shape
+
+    query = urllib.parse.urlencode({"lat": f"{latitude:.6f}", "lng": f"{longitude:.6f}", "precision": "high"})
+    request = urllib.request.Request(f"{GLOBAL_WATERSHED_URL}?{query}", headers={"User-Agent": "HydroPamplona-AI"})
+    try:
+        with urllib.request.urlopen(request, timeout=45) as response:
+            document = json.loads(response.read().decode("utf-8"))
+    except Exception as error:  # Red, tiempo de espera o respuesta no JSON.
+        raise HTTPException(502, f"Global Watershed no respondió: {error}") from error
+    features = document.get("features") if isinstance(document, dict) else None
+    if not features:
+        raise HTTPException(502, "Global Watershed no devolvió una cuenca para ese punto.")
+    geometry = shape(features[0]["geometry"])
+    area_m2 = abs(Geod(ellps="WGS84").geometry_area_perimeter(geometry)[0])
+    return {
+        "basin": {"type": "Feature", "geometry": features[0]["geometry"],
+                  "properties": {"name": "Cuenca Global Watershed (MERIT-Hydro)"}},
+        "area_km2": area_m2 / 1e6,
+        "source": "Global Watershed, M. Heberger (mghydro.com), sobre MERIT-Hydro y MERIT-Basins (~90 m)",
+        "license": "Datos derivados de MERIT-Hydro: CC BY-NC 4.0 u ODbL 1.0 según mghydro; servicio experimental.",
+        "note": ("Referencia regional a ~90 m: sirve para contrastar el orden de magnitud y la divisoria, "
+                 "no para cuencas urbanas pequeñas (menos de unos 5 km²)."),
+    }
+
+
+@app.get("/api/terrain/catchment/global")
+def global_catchment(longitude: float = Query(ge=-180, le=180), latitude: float = Query(ge=-90, le=90)):
+    """Cuenca de referencia de Global Watershed para comparar con la delimitación local."""
+    return _global_watershed(round(longitude, 5), round(latitude, 5))
 
 
 def terrain_file(contents, layer, options):
