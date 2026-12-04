@@ -14,14 +14,15 @@ from shapely.errors import ShapelyError
 from shapely.geometry import shape
 from shapely.ops import transform
 
+from .hydro_units import finite_number, volume_to_depth_mm
 from .science import (
     MAX_STATIONS,
     _feature_collection,
     _local_basin,
-    _number,
     _polygon_parts,
     runoff,
 )
+from .scs_cn import DEFAULT_INITIAL_ABSTRACTION_RATIO
 
 
 METHODS = ("rational", "scs_cn")
@@ -60,7 +61,7 @@ def _rainfall_pattern(basin, forward, rainfall_zones):
         properties = feature.get("properties")
         if not isinstance(properties, Mapping):
             raise ValueError("Cada zona requiere precipitation_mm en properties.")
-        depth = _number(properties.get("precipitation_mm"), "Precipitación de la zona", maximum=100_000)
+        depth = finite_number(properties.get("precipitation_mm"), "Precipitación de la zona", maximum=100_000)
         if not region.is_empty:
             regions.append(region)
             labels.append(str(properties.get("station_id") or f"Zona {index}"))
@@ -86,7 +87,7 @@ def _rainfall_pattern(basin, forward, rainfall_zones):
 
 
 def _zone_scenario(scenario, factor, area_km2):
-    rain = _number(scenario.get("precipitation_mm"), "Precipitación del escenario", maximum=100_000) * factor
+    rain = finite_number(scenario.get("precipitation_mm"), "Precipitación del escenario", maximum=100_000) * factor
     if rain > 100_000:
         raise ValueError("La redistribución de lluvia supera 100 000 mm en una zona.")
     results = runoff(
@@ -96,6 +97,7 @@ def _zone_scenario(scenario, factor, area_km2):
         scenario.get("runoff_coefficient"),
         scenario.get("curve_number"),
         moisture=scenario.get("moisture", "normal"),
+        initial_abstraction_ratio=scenario.get("initial_abstraction_ratio", DEFAULT_INITIAL_ABSTRACTION_RATIO),
     )
     return {"precipitation_mm": rain, **results}
 
@@ -106,7 +108,7 @@ def _summary(results, areas, covered_area):
     for method in METHODS:
         volume = fsum(row[method]["volume_m3"] for row in results)
         losses = fsum(row[method]["losses_mm"] * area / covered_area for row, area in zip(results, areas))
-        summary[method] = {"runoff_mm": volume / (1_000 * covered_area), "losses_mm": losses, "volume_m3": volume}
+        summary[method] = {"runoff_mm": volume_to_depth_mm(volume, covered_area), "losses_mm": losses, "volume_m3": volume}
     return summary
 
 
