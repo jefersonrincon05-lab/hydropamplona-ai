@@ -26,6 +26,8 @@ interface Props {
   subzones: Geography | null
   showContours: boolean
   terrainScene?: Scene3D
+  /** Se llama al abrir el 3D sin terreno procesado, para pedir el terreno con red D8. */
+  onNeedTerrain?: () => void
   terrainDem?: TerrainDem
   overlay?: 'thiessen' | 'isohyets'
   runoffDifference?: Geography
@@ -54,12 +56,14 @@ interface Layers {
 const palette = ['#35b9aa', '#6ca7c8', '#7771c5', '#e1ac60', '#ad7cbd', '#52ab75']
 const rainPalette = ['#b3e6ed', '#6dc5d6', '#37a5bd', '#317fa4', '#4465a4', '#50478d']
 const differenceColors = { decrease: '#2476a3', neutral: '#eaedf0', increase: '#bd4a28' }
-const baseAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>'
+// Teselas estándar de OpenStreetMap: no requieren clave (los mosaicos de CARTO ahora exigen una
+// y, sin ella, superponen la marca «API key required»). Política de uso: tile.openstreetmap.org.
+const baseAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">colaboradores de OpenStreetMap</a>'
 
 export default function MapPanel(props: Props) {
   const {
     boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dense,
-    dark, overlay, catalog, contours, hydrography, subzones, showContours, terrainScene, terrainDem,
+    dark, overlay, catalog, contours, hydrography, subzones, showContours, terrainScene, terrainDem, onNeedTerrain,
     runoffDifference, runoffMethod, onOutletPick, outlet, basinLabel = 'Cuenca importada',
   } = props
   const container = useRef<HTMLDivElement>(null)
@@ -99,8 +103,8 @@ export default function MapPanel(props: Props) {
   useEffect(() => {
     if (!map.current) return
     const layer = L.tileLayer(
-      `https://{s}.basemaps.cartocdn.com/${dark ? 'dark_all' : 'rastertiles/voyager'}/{z}/{x}/{y}{r}.png`,
-      { subdomains: 'abcd', attribution: baseAttribution, crossOrigin: true, maxZoom: 20 },
+      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      { attribution: baseAttribution, crossOrigin: true, maxZoom: 19, className: dark ? 'osm-dark' : 'osm-light' },
     ).addTo(map.current)
     layer.on('tileerror', () => setBaseError(true))
     layer.on('tileload', () => setBaseError(false))
@@ -276,6 +280,10 @@ export default function MapPanel(props: Props) {
   }, [flow, animate, options.flow])
 
   useEffect(() => {
+    if (mode === '3d' && !terrainScene) onNeedTerrain?.()
+  }, [mode, terrainScene, onNeedTerrain])
+
+  useEffect(() => {
     if (mode !== '3d' || terrainScene || localSurface) return
     const controller = new AbortController()
     api<{ elevations_m: (number | null)[][]; bounds: [[number, number], [number, number]] }>(
@@ -369,7 +377,7 @@ export default function MapPanel(props: Props) {
             <TerrainView
               scene={(terrainScene ?? localSurface)!}
               overlays={{ flow, streams: scene3d.streams, basin, buildings: scene3d.buildings, outlet }}
-              caption={terrainDem?.description ?? (terrainScene ? 'DEM cargado por el usuario.' : 'Procesa un terreno en Territorio para ver la malla detallada y la red D8.')}
+              caption={terrainDem?.description ?? (terrainScene ? 'DEM cargado por el usuario.' : 'Vista previa: cargando el terreno procesado con la red D8…')}
             />
           </Suspense>
           : <p className="muted">{meshError ? 'No se pudo cargar la malla de elevación.' : 'Cargando la malla de elevación…'}</p>}

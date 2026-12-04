@@ -87,7 +87,11 @@ function sample(grid: Grid, x: number, y: number) {
 function color(grid: Grid, z: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, (z - grid.minZ) / (grid.maxZ - grid.minZ || 1))) * (heightColors.length - 1)
   const stop = Math.min(heightColors.length - 2, Math.floor(t))
-  return heightColors[stop].map((value, i) => (value + (heightColors[stop + 1][i] - value) * (t - stop)) / 255) as [number, number, number]
+  const [r, g, b] = heightColors[stop].map((value, i) => (value + (heightColors[stop + 1][i] - value) * (t - stop)) / 255)
+  // three.js trata los colores de vértice como lineales y la salida como sRGB: se convierten
+  // para que la paleta se vea igual que en la leyenda, sin el aspecto lavado.
+  const linear = new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace)
+  return [linear.r, linear.g, linear.b]
 }
 
 function terrainMesh(grid: Grid) {
@@ -246,8 +250,8 @@ export default function TerrainView({ scene, overlays = {}, caption }: {
 
     const view = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(35, 1, grid.size / 1000, grid.size * 20)
-    view.add(new THREE.HemisphereLight(0xffffff, 0x2b3a44, 1.2))
-    const sun = new THREE.DirectionalLight(0xffffff, 1.6)
+    view.add(new THREE.HemisphereLight(0xffffff, 0x1d2a33, 0.9))
+    const sun = new THREE.DirectionalLight(0xffffff, 1.9)
     // Luz desde el noroeste con 45° de altura, como el sombreado cartográfico habitual.
     sun.position.set(-1, Math.SQRT2, -1).multiplyScalar(grid.size)
     view.add(sun)
