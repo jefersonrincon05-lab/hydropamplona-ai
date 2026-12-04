@@ -7,6 +7,10 @@ RUN npm run build
 
 FROM python:3.12-slim
 WORKDIR /app
+# Las ruedas de rasterio enlazan libexpat, que la imagen slim de Debian 13 ya no trae.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libexpat1 \
+    && rm -rf /var/lib/apt/lists/*
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements.txt ./
 COPY --chown=10001:10001 backend/ backend/
