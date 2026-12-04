@@ -11,9 +11,10 @@ La geometría de entrada es un Polygon o MultiPolygon válido en WGS 84 (longitu
 
 ## Métodos de escorrentía
 
-- Racional: \(Q_p=C i A/3.6\) con \(i\) en mm/h y \(A\) en km². El resultado es m³/s. Es una aproximación de pico para cuencas pequeñas y lluvia de diseño espacialmente uniforme. Utilizar una intensidad representativa del tiempo de concentración. Una duración inferior a ese tiempo invalida la hipótesis de contribución de toda la cuenca. La lámina \(CP\) se usa como aproximación de evento para estimar el volumen y \((1-C)P\) agrupa las pérdidas.
+- Racional: \(Q_p=C i A/3.6\) con \(i\) en mm/h y \(A\) en km². El resultado es m³/s. Es una aproximación de pico para cuencas pequeñas y lluvia de diseño espacialmente uniforme. La aplicación señala cuando se alcanza el umbral orientativo de 0,8 km² citado en HEC-22. Utilizar una intensidad representativa del tiempo de concentración. Una duración inferior a ese tiempo invalida la hipótesis de contribución de toda la cuenca. La lámina \(CP\) se usa como aproximación de evento para estimar el volumen y \((1-C)P\) agrupa las pérdidas.
 - SCS-CN: \(S=25400/CN-254\) mm, \(I_a=0.2S\), \(P_e=0\) para \(P≤I_a\), y \(P_e=(P-I_a)^2/(P-I_a+S)\) en caso contrario. Para lluvia positiva por encima de \(I_a\), la retención posterior es \(P-I_a-P_e\). En otros casos, la abstracción efectiva es \(\min(P,I_a)\). El volumen (m³) es \(1000P_e A\). El balance se comprueba como lluvia = escorrentía + pérdidas. Las pérdidas incluyen abstracción y retención, y no identifican por separado una infiltración medida.
 - Pico condicional SCS: la aproximación de hidrograma unitario usa \(T_p=D/2+0.6T_c\) en horas y \(Q_p=0.208 A P_e/T_p\) en m³/s. Se requiere duración del bloque efectivo y tiempo de concentración suministrados. Usar la duración total de la tormenta como bloque efectivo es una aproximación. Sin esos datos solo se estima lámina y volumen.
+- Humedad antecedente: el CN en condición normal se ajusta con las ecuaciones empíricas de SWAT para condición seca o húmeda antes de estimar la retención. La clasificación se provee como dato de entrada.
 - Composición por área: las fracciones impermeable y vegetal reciben su propio C y CN; el resto recibe los valores base. Los parámetros precargados son didácticos y requieren selección sustentada en uso del suelo, grupo hidrológico, cobertura y condiciones locales. El CN compuesto es una simplificación. Para usos muy heterogéneos conviene calcular por subáreas.
 
 ## Terreno y aprendizaje
@@ -27,5 +28,7 @@ Los modelos experimentales se ajustan y evalúan sobre muestras sintéticas sepa
 - Thiessen, A. H. (1911). *Precipitation averages for large areas*. Monthly Weather Review, 39(7), 1082–1089. DOI: 10.1175/1520-0493(1911)39<1082b:PAFLA>2.0.CO;2.
 - Shepard, D. (1968). *A two-dimensional interpolation function for irregularly-spaced data*. ACM. [DOI](https://doi.org/10.1145/800186.810616).
 - USDA Soil Conservation Service (1986). *Urban Hydrology for Small Watersheds*, Technical Release 55, capítulo 2. [Biblioteca NRCS](https://www.hydrocad.net/pdf/TR-55%20Manual.pdf).
+- USDA NRCS (2007). *National Engineering Handbook*, parte 630, capítulo 16, *Hydrographs*. [Capítulo 16](https://directives.nrcs.usda.gov/sites/default/files2/1712930620/7303.pdf).
+- Neitsch, S. L. et al. (2011). *Soil and Water Assessment Tool Theoretical Documentation, Version 2009*, sección 2:1.1. [Manual SWAT](https://swat.tamu.edu/media/99192/swat2009-theory.pdf#page=126).
 - FHWA (2024). *Urban Drainage Design Manual*, HEC-22, cuarta edición. [Publicación](https://www.fhwa.dot.gov/engineering/hydraulics/pubs/hif24006.pdf).
 - O'Callaghan, J. F. y Mark, D. M. (1984). *The extraction of drainage networks from digital elevation data*. [DOI](https://doi.org/10.1016/S0734-189X(84)80011-0).
