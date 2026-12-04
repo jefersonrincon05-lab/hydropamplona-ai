@@ -7,7 +7,7 @@ basin supplies the planar areas and local distances used by the methods.
 
 from bisect import bisect_left, bisect_right
 from collections.abc import Mapping, Sequence
-from math import ceil, hypot, isfinite
+from math import ceil, fsum, hypot, isfinite
 from statistics import fmean
 
 import numpy as np
@@ -17,25 +17,16 @@ from shapely.errors import ShapelyError
 from shapely.geometry import LineString, Polygon, mapping, shape
 from shapely.ops import transform
 
+from .hydro_units import SECONDS_PER_HOUR, depth_to_volume_m3, finite_number as _number
+from .scs_cn import DEFAULT_INITIAL_ABSTRACTION_RATIO, scs_cn_depths
+from .water_balance import water_balance
+
 
 MAX_STATIONS = 150
 MAX_GRID_CELLS = 16_000
 MAX_BANDS = 30
 # Snap at one micrometre to join interpolated triangles sharing a boundary.
 GEOMETRY_PRECISION_M = 1e-6
-
-
-def _number(value, name, *, minimum=0, maximum=None):
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError) as error:
-        raise ValueError(f"{name} debe ser un número finito.") from error
-    if isinstance(value, bool) or not isfinite(number):
-        raise ValueError(f"{name} debe ser un número finito.")
-    if number < minimum or (maximum is not None and number > maximum):
-        interval = f"entre {minimum} y {maximum}" if maximum is not None else f"al menos {minimum}"
-        raise ValueError(f"{name} debe ser {interval}.")
-    return number
 
 
 def _local_basin(basin):
@@ -132,11 +123,21 @@ def _clip_halfplane(vertices, left_station, right_station):
 
 def _validate_partition(basin, pieces, name):
     merged = union_all(pieces)
-    tolerance_m2 = max(basin.area * 1e-7, basin.length * GEOMETRY_PRECISION_M * 4)
-    if basin.symmetric_difference(merged).area > tolerance_m2:
+    tolerance_m2 = min(basin.area * 1e-4, max(basin.area * 1e-7, basin.length * GEOMETRY_PRECISION_M * 4))
+    difference = basin.symmetric_difference(merged).area
+    sum_of_areas = fsum(piece.area for piece in pieces)
+    sum_minus_union = sum_of_areas - merged.area
+    if merged.is_empty or difference > tolerance_m2:
         raise ValueError(f"Las áreas de {name} no cubren el límite por completo.")
-    if sum(piece.area for piece in pieces) - merged.area > tolerance_m2:
+    if sum_minus_union > tolerance_m2:
         raise ValueError(f"Las áreas de {name} se superponen.")
+    return {
+        "union_area_km2": merged.area / 1_000_000,
+        "area_sum_km2": sum_of_areas / 1_000_000,
+        "symmetric_difference_km2": difference / 1_000_000,
+        "sum_minus_union_km2": sum_minus_union / 1_000_000,
+        "tolerance_km2": tolerance_m2 / 1_000_000,
+    }
 
 
 def _thiessen(basin, labels, depths, coordinates):
@@ -166,8 +167,7 @@ def _thiessen(basin, labels, depths, coordinates):
             "contribution_mm": float(depths[index]) * weight,
         })
         pieces.append(region)
-    _validate_partition(basin, pieces, "Thiessen")
-    return pieces, properties
+    return pieces, properties, _validate_partition(basin, pieces, "Thiessen")
 
 
 def _make_grid(basin, cell_size_m):
@@ -276,7 +276,7 @@ def _isohyets(basin, depths, coordinates, cell_size_m, band_width_mm, power):
             union_all(_polygon_parts(basin.intersection(union_all(band, grid_size=GEOMETRY_PRECISION_M))))
             for band in bands
         ]
-    _validate_partition(basin, regions, "isoyetas")
+    partition = _validate_partition(basin, regions, "isoyetas")
     properties = []
     for lower, upper, region in zip(edges[:-1], edges[1:], regions):
         weight = region.area / basin.area
@@ -291,7 +291,7 @@ def _isohyets(basin, depths, coordinates, cell_size_m, band_width_mm, power):
         })
     grid = {"columns": len(xs) - 1, "rows": len(ys) - 1, "dx_m": float(xs[1] - xs[0]),
             "dy_m": float(ys[1] - ys[0]), "target_cell_size_m": target}
-    return regions, properties, grid
+    return regions, properties, grid, partition
 
 
 def _feature_collection(pieces, properties, inverse):
@@ -326,8 +326,8 @@ def precipitation(
         raise ValueError("La potencia IDW debe ser mayor que cero.")
     projected, forward, inverse, projection = _local_basin(basin)
     labels, depths, coordinates = _station_arrays(stations, forward)
-    thiessen_regions, thiessen_areas = _thiessen(projected, labels, depths, coordinates)
-    isohyet_regions, isohyet_areas, grid = _isohyets(
+    thiessen_regions, thiessen_areas, thiessen_partition = _thiessen(projected, labels, depths, coordinates)
+    isohyet_regions, isohyet_areas, grid, isohyet_partition = _isohyets(
         projected, depths, coordinates, cell_size_m, band_width_mm, idw_power
     )
     contours = [
@@ -338,8 +338,8 @@ def precipitation(
     return {
         "area_km2": projected.area / 1_000_000,
         "arithmetic_mm": fmean(depths),
-        "thiessen_mm": sum(row["contribution_mm"] for row in thiessen_areas),
-        "isohyet_mm": sum(row["contribution_mm"] for row in isohyet_areas),
+        "thiessen_mm": fsum(row["contribution_mm"] for row in thiessen_areas),
+        "isohyet_mm": fsum(row["contribution_mm"] for row in isohyet_areas),
         "thiessen": _feature_collection(thiessen_regions, thiessen_areas, inverse),
         "isohyets": _feature_collection(isohyet_regions, isohyet_areas, inverse),
         "isohyet_lines": _feature_collection(
@@ -351,19 +351,8 @@ def precipitation(
         "grid": grid,
         "idw_power": idw_power,
         "area_projection": projection,
+        "partition_checks": {"thiessen": thiessen_partition, "isohyets": isohyet_partition},
     }
-
-
-def _antecedent_cn(curve_number, moisture):
-    # Empirical dry/wet adjustments from SWAT Theoretical Documentation, §2:1.1.
-    if moisture == "normal":
-        return curve_number
-    if moisture == "dry":
-        deficit = 100 - curve_number
-        return curve_number - (20 * deficit) / (deficit + np.exp(2.533 - 0.0636 * deficit))
-    if moisture == "wet":
-        return curve_number * np.exp(0.00673 * (100 - curve_number))
-    raise ValueError("La humedad antecedente debe ser dry, normal o wet.")
 
 
 def runoff(
@@ -376,12 +365,13 @@ def runoff(
     moisture: str = "normal",
     concentration_minutes: float | None = None,
     duration_minutes: float | None = None,
+    initial_abstraction_ratio: float = DEFAULT_INITIAL_ABSTRACTION_RATIO,
 ) -> dict:
     """Compute rational peak and NRCS curve-number runoff depth.
 
     FHWA HEC-22 (4th ed., §4.2.2) supplies the rational peak equation.
     The rational volume is a separate event approximation using P_eff = C·P.
-    USDA SCS TR-55 (1986, Ch. 2) supplies the CN losses with I_a = 0.2S.
+    USDA SCS TR-55 (1986, Ch. 2) supplies the reference ratio I_a/S = 0.20.
     An optional NRCS standard unit-hydrograph peak assumes one block of uniform
     excess rainfall of the specified duration. The peak factor is 484 in US
     customary units, approximately 0.208 m³/s per mm·km²/h in SI.
@@ -390,7 +380,6 @@ def runoff(
     intensity = _number(intensity_mm_h, "Intensidad", maximum=100_000)
     area = _number(area_km2, "Área", maximum=100_000_000)
     coefficient = _number(runoff_coefficient, "Coeficiente de escorrentía", maximum=1)
-    cn = _number(curve_number, "Número de curva", minimum=30, maximum=100)
     concentration = (
         None if concentration_minutes is None
         else _number(concentration_minutes, "Tiempo de concentración", minimum=0.001)
@@ -398,40 +387,52 @@ def runoff(
     duration = None if duration_minutes is None else _number(duration_minutes, "Duración", minimum=0.001)
     if area == 0:
         raise ValueError("El área debe ser mayor que cero.")
-    adjusted_cn = float(_antecedent_cn(cn, moisture))
-    retention = 25_400 / adjusted_cn - 254
-    initial_abstraction = 0.2 * retention
-    initial_abstraction_used = min(initial_abstraction, rain)
-    excess = rain - initial_abstraction_used
-    cn_depth = excess * (excess / (excess + retention)) if excess else 0.0
+    scs = scs_cn_depths(
+        rain, _number(curve_number, "Número de curva", minimum=30, maximum=100),
+        moisture=moisture, initial_abstraction_ratio=initial_abstraction_ratio,
+    )
+    cn_depth = scs["runoff_mm"]
     rational_depth = coefficient * rain
+    rational_losses = (1 - coefficient) * rain
+    rain_volume = depth_to_volume_m3(rain, area)
+    rational_volume = depth_to_volume_m3(rational_depth, area)
+    scs_volume = depth_to_volume_m3(cn_depth, area)
     peak_time_h = None
     if concentration is not None and duration is not None:
         peak_time_h = duration / 120 + 0.6 * (concentration / 60)
     scs_peak = None if peak_time_h is None else 0.208 * area * cn_depth / peak_time_h
-    rational_peak = coefficient * intensity * area / 3.6
+    rational_peak = coefficient * depth_to_volume_m3(intensity, area) / SECONDS_PER_HOUR
+    within_area = area < 0.8
+    duration_at_least_tc = None if concentration is None or duration is None else duration >= concentration
+    rational_warnings = []
+    if not within_area:
+        rational_warnings.append("El área alcanza o supera 0,8 km², fuera del rango de referencia del método racional.")
+    if duration_at_least_tc is None:
+        rational_warnings.append("Hace falta la duración de lluvia y el tiempo de concentración para comparar D con Tc.")
+    elif not duration_at_least_tc:
+        rational_warnings.append("La lluvia es más corta que el tiempo de concentración de la cuenca.")
     return {
         "rational": {
             "runoff_mm": rational_depth,
-            "volume_m3": rational_depth * area * 1_000,
+            "volume_m3": rational_volume,
             "peak_m3_s": rational_peak,
-            "losses_mm": rain - rational_depth,
+            "losses_mm": rational_losses,
             "coefficient": coefficient,
-            "duration_at_least_tc": None if concentration is None or duration is None else duration >= concentration,
-            "within_fhwa_recommended_area": area < 0.8,
+            "duration_at_least_tc": duration_at_least_tc,
+            "within_fhwa_recommended_area": within_area,
+            "warnings": rational_warnings,
+            "water_balance": water_balance(
+                rain_volume, outflow_m3=rational_volume, other_losses_m3=depth_to_volume_m3(rational_losses, area),
+            ),
         },
         "scs_cn": {
-            "runoff_mm": cn_depth,
-            "volume_m3": cn_depth * area * 1_000,
+            **scs,
+            "volume_m3": scs_volume,
             "peak_m3_s": scs_peak,
-            "losses_mm": rain - cn_depth,
-            "input_cn": cn,
-            "adjusted_cn": adjusted_cn,
             "moisture": moisture,
-            "retention_mm": retention,
-            "initial_abstraction_mm": initial_abstraction,
-            "initial_abstraction_used_mm": initial_abstraction_used,
-            "actual_retention_mm": excess - cn_depth,
             "unit_hydrograph_peak_time_h": peak_time_h,
+            "water_balance": water_balance(
+                rain_volume, outflow_m3=scs_volume, other_losses_m3=depth_to_volume_m3(scs["losses_mm"], area),
+            ),
         },
     }

@@ -50,7 +50,8 @@ CREDIT = (
     "Instituto Geográfico Agustín Codazzi (IGAC), Cartografía básica 1:1000 de la cabecera "
     "de Pamplona (código 54518000, entrega 2025-04-29). Producto derivado: DTM por TIN."
 )
-LICENSE = "CC BY 4.0 [verificar la licencia del conjunto en Colombia en Mapas]"
+LICENSE = "CC BY 4.0"
+METADATA_URL = "https://metadatos.icde.gov.co/geonetwork/srv/api/records/6429b9d8-1c8d-4861-a6ec-f2e5bb436195"
 VERTEX_STEP = 2  # Uno de cada dos vértices: separación típica ≤ 2 m, igual a la celda.
 
 
@@ -84,6 +85,7 @@ def write_raster(path: Path, values: np.ndarray, transform, description: str) ->
         target.set_band_unit(1, "m")
         target.update_tags(
             fuente=CREDIT, licencia=LICENSE, metodo="TIN lineal de curvas CNivel (1 m)",
+            metadatos_igac=METADATA_URL,
             datum_vertical="No declarado por la fuente [verificar]",
         )
 
@@ -137,6 +139,7 @@ def build_drainage(folder: Path) -> None:
         "type": "FeatureCollection",
         "fuente": "IGAC, Cartografía básica 1:1000, capas Drenaj_L y Drenaj_R (cabecera de Pamplona, 54518000)",
         "licencia": LICENSE,
+        "metadatos_igac": METADATA_URL,
         "nota": "Los códigos DEstado y DTipo son dominios IGAC; su significado se consulta en el catálogo de objetos.",
         "features": features,
     }
@@ -166,6 +169,7 @@ def build_buildings(folder: Path) -> None:
         "type": "FeatureCollection",
         "fuente": "IGAC, Cartografía básica 1:1000, capa Constr_R (cabecera de Pamplona, 54518000)",
         "licencia": LICENSE,
+        "metadatos_igac": METADATA_URL,
         "nota": "Huellas sin altura: la fuente no informa altura ni pisos. CTipo es un dominio IGAC.",
         "features": features,
     }

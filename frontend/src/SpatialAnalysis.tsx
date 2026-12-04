@@ -13,6 +13,7 @@ export interface Catchment {
   cells: number
   touches_dem_edge: boolean
   touches_nodata: boolean
+  dem: { source: 'municipio' | 'cabecera' | 'archivo'; description: string }
 }
 
 interface Metrics {

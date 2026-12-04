@@ -10,6 +10,8 @@ El usuario aportó tres paquetes. Se extrajeron fuera del repositorio y se inven
 
 Los XML de metadatos de IGAC solo registran el historial de geoprocesamiento (fechas de edición del 5 de julio de 2024 y el 20 de abril de 2026). No informan linaje, método de captura, fecha de las fotografías ni precisión. Esos datos se deben pedir al IGAC (Colombia en Mapas) **[verificar]**.
 
+La ficha ICDE de la cartografía 1:1000 de Pamplona de 2025 documenta su licencia CC BY 4.0. El datum vertical de las cotas de la entrega sigue por confirmar con el IGAC. [Ficha ICDE](https://metadatos.icde.gov.co/geonetwork/srv/api/records/6429b9d8-1c8d-4861-a6ec-f2e5bb436195?language=all)
+
 ## 12.1 Lo más valioso
 
 ### A. Curvas de nivel 1:1000 a 1 m: permiten un DTM urbano de 2 m

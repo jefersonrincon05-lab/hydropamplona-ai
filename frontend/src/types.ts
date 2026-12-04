@@ -12,6 +12,7 @@ export interface RunoffInput {
   area_km2: number
   runoff_coefficient: number
   curve_number: number
+  initial_abstraction_ratio: number
   moisture: Moisture
   concentration_minutes: number
   impervious_pct: number
@@ -23,6 +24,8 @@ export interface RunoffResult {
   volume_m3: number
   peak_m3_s: number | null
   losses_mm: number
+  warnings?: string[]
+  water_balance?: { residual_m3: number; relative_error: number; within_tolerance: boolean }
   [key: string]: unknown
 }
 

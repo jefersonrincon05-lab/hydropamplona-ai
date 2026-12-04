@@ -39,8 +39,10 @@ Capa IA (transversal)
 
 | Módulo | Responsabilidad | Estado |
 | --- | --- | --- |
-| `science.py` | Precipitación areal, racional, SCS-CN | Existe |
-| `terrain.py` | DEM, D8, pendientes, delimitación | Existe, con acondicionamiento (A-01 corregido) y dos terrenos integrados. Falta MFD y resolución de mesetas |
+| `science.py` | Precipitación areal, racional y contrato agregado SCS-CN | Existe |
+| `hydro_units.py` | Conversión de unidades y ponderación por área | Implementado en fase 1 |
+| `scs_cn.py` | Exceso acumulado e incremental por celda o subárea | Implementado en fase 1, prescinde de tránsito |
+| `terrain.py` | DEM, D8, pendientes, delimitación | Acondicionamiento implementado para los dos terrenos integrados. Quedan por implementar MFD y un tratamiento específico de mesetas |
 | `scenario.py` | Comparación espacial de láminas | Existe |
 | `tc.py` | Tiempo de concentración, varios métodos con rangos | Nuevo |
 | `idf.py` | Curvas IDF (ajuste, ecuación, origen) e hietogramas | Nuevo |
@@ -48,7 +50,7 @@ Capa IA (transversal)
 | `hydrograph.py` | Hidrograma unitario SCS adimensional, convolución, Muskingum-Cunge | Nuevo |
 | `routing.py` | Onda cinemática distribuida sobre la red (nivel 2) | Nuevo |
 | `hydraulics/` | Adaptadores a Landlab, SWMM y lector de resultados HEC-RAS | Nuevo |
-| `massbalance.py` | Contabilidad común de volúmenes y residuo | Nuevo |
+| `water_balance.py` | Contabilidad común de volúmenes y residuo | Implementado en fase 1 |
 | `learning.py` | Bancos sintéticos y sustitutos | Existe |
 | `provenance.py` | Metadatos de ejecución y fuentes | Nuevo |
 

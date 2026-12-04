@@ -28,7 +28,7 @@ Cada método se usa solo dentro de sus hipótesis. Si una entrada sale del rango
 
 ## 3.6 Método racional
 - **Hipótesis:** lluvia uniforme en el espacio y el tiempo, duración ≥ Tc, el período de retorno del caudal igual al de la lluvia, y C constante durante el evento.
-- **Área:** < 80 ha (0,8 km²) según HEC-22 (FHWA, 2024) y la Resolución 0330 de 2017, artículo 135, según las fuentes consultadas **[verificar en el texto oficial vigente]**. El Manual de Drenaje para Carreteras del INVÍAS admite hasta 2,5 km² para carreteras; ese límite no es el del RAS.
+- **Área:** < 80 ha (0,8 km²) en el artículo 135 del RAS para colectores y canales pluviales. HEC-22 da un umbral de referencia equivalente para cuencas pequeñas. El Manual de Drenaje para Carreteras del INVÍAS admite hasta 2,5 km² para carreteras. [Verificación de fuentes y alcance](../validacion.md)
 - **No usar:** para hidrogramas, volúmenes de detención, cuencas rurales grandes de montaña ni la cuenca del Pamplonita.
 - **C:** depende de T según los manuales. Algunos aumentan C para T ≥ 25 años, con C·Cf ≤ 1 en HEC-22.
 
@@ -67,9 +67,8 @@ Regla: se reportan al menos tres estimaciones con su dispersión, y el valor ado
 - **Factor de pico 484 (0,208):** típico. Las cuencas planas o pantanosas usan valores menores. No se modifica sin justificación.
 
 ## 3.12 Normativa colombiana: drenaje pluvial urbano
-- **Resolución 0330 de 2017 (MVCT), RAS.** Regula el diseño de sistemas de alcantarillado pluvial. Según fuentes secundarias consultadas, el artículo 135 limita el método racional a áreas < 80 ha y fija períodos de retorno mínimos por tipo de tramo y área tributaria en una tabla (citada como «Tabla 16»).
-- **Resolución 0799 de 2021.** Modifica la 0330 de 2017. Verificar si afecta el artículo 135.
-- **Estado:** las transcripciones secundarias de los períodos de retorno son inconsistentes. **No se introduce ningún período de retorno normativo en el código hasta leer la tabla en el texto oficial compilado del Ministerio de Vivienda** ([11](11-bibliografia.md)).
+- **Resolución 0330 de 2017 (MVCT), RAS.** El artículo 135 del texto publicado por la CRA establece área de drenaje inferior a 80 ha para emplear el racional en colectores y canales pluviales. La Tabla 16 contiene los períodos mínimos por tipo de tramo y área tributaria. [Texto publicado por la CRA](https://normas.cra.gov.co/gestor/docs/resolucion_minviviendact_0330_2017.htm)
+- **Resolución 0799 de 2021.** Modifica la 0330 de 2017. El compilado consultado conserva el texto del artículo 135. El código entrega criterios de aplicación físicos y deja la selección del período de retorno al diseño documentado. [Portal oficial del RAS](https://minvivienda.gov.co/viceministerio-de-agua-y-saneamiento-basico-reglamento-tecnico-sector-reglamento-tecnico-del-sector-de-agua-potable-y-saneamiento-basico-ras)
 
 ## 3.13 Manning
 - **Hipótesis:** flujo turbulento rugoso, uniforme o gradualmente variado, y n constante.

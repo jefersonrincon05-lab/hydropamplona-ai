@@ -2,16 +2,21 @@
 import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
+import numpy as np
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .exchange import import_stations, table_file
+from .hydro_units import area_weighted_mean
 from .science import precipitation, runoff
+from .scs_cn import DEFAULT_INITIAL_ABSTRACTION_RATIO, MAX_EVENT_RAIN_MM, scs_cn_event
+from .water_balance import water_balance
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
@@ -98,13 +103,19 @@ class PrecipitationInput(BaseModel):
 
 @app.post("/api/precipitation")
 def precipitation_api(request: PrecipitationInput):
-    return precipitation(
-        basin_feature(request.basin if request.basin is not None else municipal_boundary()),
+    default_boundary = request.basin is None
+    result = precipitation(
+        basin_feature(municipal_boundary() if default_boundary else request.basin),
         [station.model_dump() for station in request.stations],
         cell_size_m=request.cell_size_m,
         band_width_mm=request.band_width_mm,
         power=request.power,
     )
+    return {**result, "area_source": "municipal_reference" if default_boundary else "provided_basin"}
+
+
+AbstractionRatio = Annotated[float, Field(ge=0, le=1)]
+AntecedentMoisture = Literal["dry", "normal", "wet"]
 
 
 class RunoffParameters(BaseModel):
@@ -113,7 +124,8 @@ class RunoffParameters(BaseModel):
     intensity_mm_h: float = Field(ge=0, le=100_000)
     runoff_coefficient: float = Field(ge=0, le=1)
     curve_number: float = Field(ge=30, le=100)
-    moisture: Literal["dry", "normal", "wet"] = "normal"
+    moisture: AntecedentMoisture = "normal"
+    initial_abstraction_ratio: AbstractionRatio = DEFAULT_INITIAL_ABSTRACTION_RATIO
     concentration_minutes: float | None = Field(default=None, ge=0.001)
     duration_minutes: float | None = Field(default=None, ge=0.001)
     impervious_pct: float = Field(default=0, ge=0, le=100)
@@ -138,12 +150,13 @@ def surface_parameters(request: RunoffParameters):
     impervious = request.impervious_pct / 100
     vegetation = request.vegetation_pct / 100
     remainder = max(0, 1 - impervious - vegetation)
-    coefficient = (remainder * request.runoff_coefficient
-                   + impervious * request.impervious_coefficient
-                   + vegetation * request.vegetation_coefficient)
-    curve_number = (remainder * request.curve_number
-                    + impervious * request.impervious_curve_number
-                    + vegetation * request.vegetation_curve_number)
+    fractions = [remainder, impervious, vegetation]
+    coefficient = area_weighted_mean(
+        [request.runoff_coefficient, request.impervious_coefficient, request.vegetation_coefficient], fractions,
+    )
+    curve_number = area_weighted_mean(
+        [request.curve_number, request.impervious_curve_number, request.vegetation_curve_number], fractions,
+    )
     # Preserve the valid endpoints when the weighted sum rounds by one ulp.
     coefficient = min(1.0, max(0.0, coefficient))
     curve_number = min(100.0, max(30.0, curve_number))
@@ -156,10 +169,48 @@ def runoff_api(request: RunoffInput):
     result = runoff(request.precipitation_mm, request.intensity_mm_h, request.area_km2,
                     coefficient, curve_number, moisture=request.moisture,
                     concentration_minutes=request.concentration_minutes,
-                    duration_minutes=request.duration_minutes)
+                    duration_minutes=request.duration_minutes,
+                    initial_abstraction_ratio=request.initial_abstraction_ratio)
     return {**result, "composition": {"effective_coefficient": coefficient,
                                       "effective_curve_number": curve_number,
                                       "remainder_pct": remainder * 100}}
+
+
+class ScsEventInput(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    rainfall_mm_by_interval: list[Annotated[float, Field(ge=0, le=MAX_EVENT_RAIN_MM)]] = Field(
+        min_length=1, max_length=2_000,
+    )
+    area_km2: float = Field(gt=0, le=1_000_000)
+    curve_number: float = Field(ge=30, le=100)
+    moisture: AntecedentMoisture = "normal"
+    initial_abstraction_ratio: AbstractionRatio = DEFAULT_INITIAL_ABSTRACTION_RATIO
+
+
+@app.post("/api/hydrology/scs-cn/event")
+def scs_event_api(request: ScsEventInput):
+    event = scs_cn_event(**request.model_dump())
+    return jsonable_encoder(event, custom_encoder={np.ndarray: np.ndarray.tolist})
+
+
+Volume = Annotated[float, Field(ge=0)]
+
+
+class WaterBalanceInput(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    precipitation_m3: Volume
+    inflow_m3: Volume = 0.0
+    infiltration_m3: Volume = 0.0
+    evaporation_m3: Volume = 0.0
+    outflow_m3: Volume = 0.0
+    initial_storage_m3: Volume = 0.0
+    final_storage_m3: Volume = 0.0
+    other_losses_m3: Volume = 0.0
+
+
+@app.post("/api/hydrology/balance")
+def water_balance_api(request: WaterBalanceInput):
+    return water_balance(**request.model_dump())
 
 
 class ScenarioInput(BaseModel):
