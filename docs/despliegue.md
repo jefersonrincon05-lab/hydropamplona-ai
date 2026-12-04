@@ -15,3 +15,15 @@ Para validar un despliegue, abrir la URL asignada, comprobar `/api/health`, abri
 - Codex Sites ofrece alojamiento estático o un Worker JavaScript. El contenedor FastAPI con GDAL/PROJ necesita un servicio aparte.
 
 Referencias: [Render Web Services](https://render.com/docs/web-services), [límites del plan gratuito](https://render.com/docs/free), [Docker Spaces](https://huggingface.co/docs/hub/spaces-sdks-docker).
+
+## Publicación desde un repositorio local
+
+Desde la rama `main`, usando GitHub CLI con una cuenta que pueda crear repositorios y publicar flujos de Actions:
+
+```sh
+gh auth login --hostname github.com --git-protocol https --web
+gh auth setup-git
+gh repo create jefersonrincon05-lab/hydropamplona-ai --private --source=. --remote=origin --push
+```
+
+En Render, autoriza acceso al repositorio nuevo al crear el Blueprint. Los permisos de GitHub y Render se conceden en cada servicio. El Blueprint no requiere copiar tokens al código.
