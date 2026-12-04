@@ -546,7 +546,12 @@ def _morphometry(terrain: "Terrain", mask: np.ndarray, order: np.ndarray, basin_
     area_m2 = float(mask.sum()) * cell * cell
     perimeter = float(basin_projected.length)
     longest = float(length.max())
-    return {
+    def finite(value):
+        return float(value) if value is not None and math.isfinite(value) else None
+
+    with np.errstate(invalid="ignore"):
+        slope_mean = np.nanmean(slope) if np.isfinite(slope).any() else np.nan
+    result = {
         "perimetro_km": perimeter / 1000,
         "coeficiente_compacidad_gravelius": 0.282 * perimeter / math.sqrt(area_m2) if area_m2 else None,
         "factor_forma_horton": area_m2 / longest**2 if longest else None,
@@ -554,13 +559,14 @@ def _morphometry(terrain: "Terrain", mask: np.ndarray, order: np.ndarray, basin_
         "cota_maxima_m": float(np.nanmax(values)),
         "cota_minima_m": float(np.nanmin(values)),
         "cota_media_m": float(np.nanmean(values)),
-        "pendiente_media_cuenca_pct": float(np.nanmean(slope) * 100),
+        "pendiente_media_cuenca_pct": slope_mean * 100,
         "pendiente_media_cauce_pct": float((np.nanmax(values) - np.nanmin(values)) / longest * 100) if longest else None,
         "nota": ("Calculado sobre el DEM sin acondicionar dentro de la máscara D8. La longitud de flujo "
                  "sigue las celdas D8 (sobreestima ligeramente en diagonales). La pendiente del cauce es "
                  "el desnivel total entre la longitud máxima de flujo. El perímetro sigue el borde escalonado "
                  "de las celdas, por lo que el coeficiente de Gravelius queda sobrestimado (hasta ≈ 4/π)."),
     }
+    return {key: value if isinstance(value, str) else finite(value) for key, value in result.items()}
 
 
 def _polygon_parts(geometry):
