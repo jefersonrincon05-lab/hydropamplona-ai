@@ -1,0 +1,335 @@
+import { useEffect, useRef, useState } from 'react'
+import L from 'leaflet'
+import { Compass, Layers3, Maximize, Minus, Plus, LocateFixed, Map, Play, Pause } from 'lucide-react'
+import type { GeoJsonObject, Geography, Relief, Station } from './types'
+import { api, format, saveLocal } from './api'
+import TerrainView, { type TerrainSurface } from './TerrainView'
+import 'leaflet/dist/leaflet.css'
+
+interface Props {
+  boundary: GeoJsonObject | null
+  urban: GeoJsonObject | null
+  basin: GeoJsonObject | null
+  thiessen?: Geography
+  isohyets?: Geography
+  flow?: Geography
+  stations: Station[]
+  relief: Relief | null
+  synthetic: boolean
+  dense?: boolean
+  dark: boolean
+  catalog: Geography | null
+  contours: Geography | null
+  hydrography: Geography | null
+  subzones: Geography | null
+  showContours: boolean
+  terrainSurface?: TerrainSurface
+  overlay?: 'thiessen' | 'isohyets'
+}
+
+interface Layers {
+  boundary: boolean
+  urban: boolean
+  relief: boolean
+  thiessen: boolean
+  isohyets: boolean
+  flow: boolean
+  stations: boolean
+  catalog: boolean
+  contours: boolean
+  slope: boolean
+  cover: boolean
+  hydrography: boolean
+  subzones: boolean
+}
+
+const palette = ['#35b9aa', '#6ca7c8', '#7771c5', '#e1ac60', '#ad7cbd', '#52ab75']
+const rainPalette = ['#b3e6ed', '#6dc5d6', '#37a5bd', '#317fa4', '#4465a4', '#50478d']
+const baseAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>'
+
+export default function MapPanel(props: Props) {
+  const { boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dense, dark, overlay, catalog, contours, hydrography, subzones, showContours, terrainSurface } = props
+  const container = useRef<HTMLDivElement>(null)
+  const mapCard = useRef<HTMLElement>(null)
+  const mapWindow = useRef<HTMLDivElement>(null)
+  const map = useRef<L.Map | null>(null)
+  const extent = useRef<L.LatLngBounds | null>(null)
+  const [options, setOptions] = useState<Layers>({
+    boundary: true, urban: true, relief: true, thiessen: false, isohyets: false, flow: true, stations: true, catalog: true, contours: showContours, slope: false, cover: false, hydrography: false, subzones: false,
+  })
+  const [showLayers, setShowLayers] = useState(false)
+  const [animate, setAnimate] = useState(false)
+  const [mode, setMode] = useState<'2d' | '3d'>('2d')
+  const [exportError, setExportError] = useState('')
+  const [localSurface, setLocalSurface] = useState<TerrainSurface | null>(null)
+  const [meshError, setMeshError] = useState(false)
+  const [baseError, setBaseError] = useState(false)
+
+  useEffect(() => {
+    if (!container.current) return
+    const instance = L.map(container.current, {
+      zoomControl: false, scrollWheelZoom: false, preferCanvas: true, attributionControl: true,
+    }).setView([7.37283590413, -72.6477010861], 11)
+    instance.attributionControl.setPrefix(false)
+    L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(instance)
+    map.current = instance
+    const resize = new ResizeObserver(() => instance.invalidateSize({ pan: false }))
+    resize.observe(container.current)
+    return () => { resize.disconnect(); instance.remove(); map.current = null }
+  }, [])
+
+  useEffect(() => {
+    if (!map.current) return
+    const layer = L.tileLayer(
+      `https://{s}.basemaps.cartocdn.com/${dark ? 'dark_all' : 'rastertiles/voyager'}/{z}/{x}/{y}{r}.png`,
+      { subdomains: 'abcd', attribution: baseAttribution, crossOrigin: true, maxZoom: 20 },
+    ).addTo(map.current)
+    layer.on('tileerror', () => setBaseError(true))
+    layer.on('tileload', () => setBaseError(false))
+    return () => { layer.remove() }
+  }, [dark])
+
+  useEffect(() => {
+    if (!map.current || (!basin && !boundary)) return
+    const bounds = L.geoJSON(basin ?? boundary!).getBounds()
+    if (bounds.isValid()) {
+      extent.current = bounds
+      map.current.fitBounds(bounds, { padding: [36, 40], maxZoom: 14 })
+    }
+  }, [boundary, basin])
+
+  useEffect(() => {
+    setOptions((current) => ({ ...current, contours: showContours }))
+  }, [showContours])
+
+  useEffect(() => {
+    if (!overlay) return
+    setOptions((current) => ({ ...current, thiessen: overlay === 'thiessen', isohyets: overlay === 'isohyets' }))
+  }, [overlay, thiessen, isohyets])
+
+  useEffect(() => {
+    if (!map.current) return
+    const layers = L.layerGroup().addTo(map.current)
+    if (relief && options.relief && !options.slope && !options.cover) L.imageOverlay('/data/pamplona-relieve.png', relief.bounds, {
+      opacity: dark ? 0.48 : 0.69, attribution: relief.dem_citation ?? 'Copernicus DEM GLO-30', crossOrigin: true,
+    }).addTo(layers)
+    if (relief && options.slope) L.imageOverlay('/data/pamplona-pendientes.png', relief.bounds, {
+      opacity: 0.75, attribution: relief.dem_citation ?? 'Copernicus DEM GLO-30', crossOrigin: true,
+    }).addTo(layers)
+    if (relief && options.cover) L.imageOverlay('/data/pamplona-cobertura.png', relief.bounds, {
+      opacity: 0.73, attribution: relief.land_cover_citation ?? 'ESA WorldCover', crossOrigin: true,
+    }).addTo(layers)
+    if (contours && options.contours) L.geoJSON(contours, {
+      style: { color: '#875b40', weight: 0.7, opacity: 0.7 },
+      onEachFeature: (feature, layer) => {
+        const elevation = feature.properties?.elevacion_m ?? feature.properties?.elevation_m
+        if (typeof elevation === 'number') layer.bindTooltip(`${format(elevation, 0)} m`)
+      },
+      attribution: relief?.dem_citation,
+    }).addTo(layers)
+    if (hydrography && options.hydrography) L.geoJSON(hydrography, {
+      style: { color: '#3a9cd1', weight: 1.3, opacity: .86, interactive: false }, attribution: 'Red hídrica · IGAC',
+    }).addTo(layers)
+    if (subzones && options.subzones) L.geoJSON(subzones, {
+      style: { color: '#9668b8', weight: 1.4, opacity: .85, fillColor: '#a776b8', fillOpacity: .13 },
+      onEachFeature: (feature, layer) => {
+        const label = document.createElement('span')
+        label.textContent = String(feature.properties?.nombre ?? 'Subzona hidrográfica')
+        layer.bindTooltip(label)
+      },
+      attribution: 'Subzonas hidrográficas · IDEAM',
+    }).addTo(layers)
+    if (thiessen && options.thiessen) L.geoJSON(thiessen, {
+      style: (feature) => {
+        const id = thiessen.features.findIndex((item) => item === feature)
+        return { color: '#246366', fillColor: palette[Math.max(0, id) % palette.length], weight: 1.4, fillOpacity: 0.46 }
+      },
+      onEachFeature: (feature, layer) => {
+        const props = feature.properties ?? {}
+        const content = document.createElement('span')
+        content.textContent = `Thiessen · ${String(props.station_id ?? props.id ?? 'área de influencia')}`
+        layer.bindTooltip(content)
+      },
+    }).addTo(layers)
+    if (isohyets && options.isohyets) L.geoJSON(isohyets, {
+      style: (feature) => {
+        const index = isohyets.features.findIndex((item) => item === feature)
+        return { color: '#347f9f', fillColor: rainPalette[Math.max(0, index) % rainPalette.length], weight: 1.1, fillOpacity: 0.59 }
+      },
+      onEachFeature: (feature, layer) => {
+        const props = feature.properties ?? {}
+        const lower = props.lower_mm ?? props.min_mm ?? props.band_min_mm
+        const upper = props.upper_mm ?? props.max_mm ?? props.band_max_mm
+        const content = document.createElement('span')
+        content.textContent = typeof lower === 'number' && typeof upper === 'number'
+          ? `Isoyetas · ${format(lower)}–${format(upper)} mm` : 'Franja entre isoyetas'
+        layer.bindTooltip(content)
+      },
+    }).addTo(layers)
+    if (boundary && options.boundary) L.geoJSON(boundary, {
+      style: { color: dark ? '#64d8d1' : '#098b88', weight: 2.1, fillColor: '#57c2b4', fillOpacity: 0.09, dashArray: '6 4', interactive: false },
+      attribution: 'Límite municipal · IGAC',
+    }).addTo(layers)
+    if (urban && options.urban) L.geoJSON(urban, {
+      style: { color: '#066a72', weight: 1.5, fillColor: '#088e99', fillOpacity: 0.20, interactive: false },
+      attribution: 'Cabecera municipal · DANE',
+    }).addTo(layers)
+    if (basin) L.geoJSON(basin, {
+      style: { color: '#855bcc', weight: 2, fillOpacity: 0.04, interactive: false },
+    }).addTo(layers)
+    if (flow && options.flow) L.geoJSON(flow, {
+      style: { color: '#2675bf', weight: 1.3, opacity: 0.72, interactive: false },
+    }).addTo(layers)
+    if (catalog && options.catalog) L.geoJSON(catalog, {
+      pointToLayer: (_feature, latlng) => L.circleMarker(latlng, {
+        radius: 5.5, fillColor: '#d68c51', color: '#fff', fillOpacity: 1, weight: 1.6,
+      }),
+      onEachFeature: (feature, layer) => {
+        const label = document.createElement('span')
+        label.textContent = `${feature.properties?.nombre ?? 'Estación'} · ${feature.properties?.estado ?? 'Catálogo IDEAM'}`
+        layer.bindTooltip(label)
+      },
+      attribution: 'Catálogo de estaciones · IDEAM (CC BY-SA 4.0)',
+    }).addTo(layers)
+    if (options.stations) {
+      for (const station of stations) {
+        const label = document.createElement('span')
+        label.textContent = `${station.id} · ${format(station.precipitation_mm)} mm${synthetic ? ' · sintético' : ''}`
+        L.circleMarker([station.latitude, station.longitude], {
+          radius: 5, fillColor: '#0c6777', color: '#fff', fillOpacity: 1, weight: 2,
+        }).bindTooltip(label).addTo(layers)
+      }
+    }
+    return () => { layers.remove() }
+  }, [boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dark, options, catalog, contours, hydrography, subzones])
+
+  useEffect(() => {
+    if (!map.current || !flow || !options.flow || !animate) return
+    const marks = L.layerGroup().addTo(map.current)
+    const steps = flow.features.filter((feature) => feature.geometry.type === 'LineString').slice(0, 100).flatMap((feature, index) => {
+      if (feature.geometry.type !== 'LineString') return []
+      const [start, end] = feature.geometry.coordinates
+      if (!start || !end) return []
+      const marker = L.circleMarker([start[1], start[0]], {
+        radius: 2.4, color: '#0385c5', fillColor: '#60d5ff', fillOpacity: 1, weight: 1, interactive: false,
+      }).addTo(marks)
+      return [{ start, end, marker, offset: (index % 41) / 41 }]
+    })
+    let frame: number
+    function draw(time: number) {
+      for (const { start, end, marker, offset } of steps) {
+        const phase = (time / 1650 + offset) % 1
+        marker.setLatLng([start[1] + (end[1] - start[1]) * phase, start[0] + (end[0] - start[0]) * phase])
+      }
+      frame = requestAnimationFrame(draw)
+    }
+    frame = requestAnimationFrame(draw)
+    return () => { cancelAnimationFrame(frame); marks.remove() }
+  }, [flow, animate, options.flow])
+
+  useEffect(() => {
+    if (mode !== '3d' || terrainSurface || localSurface) return
+    const controller = new AbortController()
+    api<{ elevations_m: (number | null)[][]; bounds: [[number, number], [number, number]] }>(
+      '/data/pamplona-malla.json', undefined, controller.signal,
+    ).then(({ elevations_m, bounds }) => {
+      const [[south, west], [north, east]] = bounds
+      const longitudeScale = 111_320 * Math.cos((south + north) / 2 * Math.PI / 180)
+      setLocalSurface({
+        elevation_m: elevations_m,
+        x_m: elevations_m.map((row) => row.map((_value, column) => column / (row.length - 1) * (east - west) * longitudeScale)),
+        y_m: elevations_m.map((row, index) => row.map(() => (1 - index / (elevations_m.length - 1)) * (north - south) * 110_574)),
+      })
+      setMeshError(false)
+    }).catch(() => { if (!controller.signal.aborted) setMeshError(true) })
+    return () => controller.abort()
+  }, [mode, terrainSurface, localSurface])
+
+  const toggles: [keyof Layers, string, boolean][] = [
+    ['boundary', 'Límite municipal', !!boundary],
+    ['urban', 'Cabecera municipal', !!urban],
+    ['relief', 'Relieve sombreado', !!relief],
+    ['slope', 'Pendiente en grados', !!relief],
+    ['cover', 'Cobertura ESA 2021', !!relief],
+    ['contours', 'Curvas de nivel', !!contours],
+    ['hydrography', 'Red hidrográfica · IGAC', !!hydrography],
+    ['subzones', 'Subzonas · IDEAM', !!subzones],
+    ['catalog', 'Estaciones · IDEAM', !!catalog],
+    ['stations', synthetic ? 'Puntos sintéticos' : 'Estaciones importadas', stations.length > 0],
+    ['thiessen', 'Polígonos de Thiessen', !!thiessen],
+    ['isohyets', 'Franjas de isoyetas', !!isohyets],
+    ['flow', 'Trayectorias D8', !!flow],
+  ]
+  const legend = toggles.filter(([key, , available]) => options[key] && available && key !== 'relief')
+  function recenter() {
+    if (extent.current) map.current?.fitBounds(extent.current, { padding: [36, 40], maxZoom: 14 })
+  }
+  function fullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+    else void mapCard.current?.requestFullscreen().catch(() => {})
+  }
+
+  async function exportMap() {
+    if (!mapWindow.current) return
+    try {
+      setExportError('')
+      const html2canvas = (await import('html2canvas')).default
+      const canvas = await html2canvas(mapWindow.current, {
+        useCORS: true, backgroundColor: '#e2e8dd', logging: false,
+        ignoreElements: (element) => element.classList.contains('map-controls') || element.classList.contains('layer-options'),
+      })
+      canvas.toBlob((blob) => {
+        if (blob) saveLocal(blob, 'hydropamplona-mapa.png')
+        else setExportError('No se pudo guardar el mapa en formato PNG.')
+      })
+    } catch {
+      setExportError('No se pudo guardar el mapa en formato PNG.')
+    }
+  }
+
+  return (
+    <section className={`card map-card ${dense ? 'map-dense' : ''}`} ref={mapCard} aria-label="Mapa hidrológico">
+      <div className="card-heading">
+        <div className="card-title"><span className="inline-icon"><Map size={19} /></span><div><h2>Mapa hidrológico</h2><p>Pamplona, Norte de Santander</p></div></div>
+        <div className="action-row">
+          <button type="button" className="button button-small" onClick={() => setMode(mode === '2d' ? '3d' : '2d')}>{mode === '2d' ? 'Ver 3D' : 'Ver 2D'}</button>
+          {mode === '2d' && <><button type="button" className="button button-small" onClick={() => void exportMap()}>PNG</button><button type="button" className="button button-small" onClick={() => setShowLayers(!showLayers)} aria-expanded={showLayers}><Layers3 size={15} /> Capas</button></>}
+        </div>
+      </div>
+      {mode === '3d' && <div className="terrain-3d">
+        {terrainSurface || localSurface ? <TerrainView surface={terrainSurface ?? localSurface} />
+          : <p className="muted">{meshError ? 'No se pudo cargar la malla de elevación.' : 'Cargando la malla de elevación…'}</p>}
+        {!terrainSurface && relief?.dem_citation && <p className="terrain-citation">{relief.dem_citation}</p>}
+      </div>}
+      {exportError && <div className="notice notice-warning">{exportError}</div>}
+      <div className="map-window" ref={mapWindow} hidden={mode !== '2d'}>
+        <div className="leaflet-view" ref={container} />
+        <div className="map-control map-north" aria-label="Norte hacia arriba"><Compass size={18} /><b>N</b></div>
+        <div className="map-controls" aria-label="Controles del mapa">
+          <button type="button" title="Acercar" aria-label="Acercar" onClick={() => map.current?.zoomIn()}><Plus size={17} /></button>
+          <button type="button" title="Alejar" aria-label="Alejar" onClick={() => map.current?.zoomOut()}><Minus size={17} /></button>
+          <button type="button" title="Centrar en el área de estudio" aria-label="Centrar en el área de estudio" onClick={recenter}><LocateFixed size={16} /></button>
+          <button type="button" title="Pantalla completa" aria-label="Pantalla completa" onClick={fullscreen}><Maximize size={15} /></button>
+        </div>
+        {showLayers && <div className="layer-options">
+          <strong>Capas disponibles</strong>
+          {toggles.map(([key, label, available]) => <label key={key}>
+            <input type="checkbox" checked={options[key] && available} disabled={!available} onChange={(event) => {
+              const checked = event.target.checked
+              setOptions((current) => ({ ...current, [key]: checked,
+                ...(checked && key === 'cover' ? { slope: false } : {}),
+                ...(checked && key === 'slope' ? { cover: false } : {}),
+              }))
+            }} /> {label}
+          </label>)}
+        </div>}
+        {legend.length > 0 && <div className="map-legend"><strong>Leyenda</strong>{legend.map(([key, label]) => <span key={key}><i className={`legend-${key}`} />{label}</span>)}{basin && <span><i className="legend-basin" />Cuenca importada</span>}
+          {options.slope && relief?.slope_degrees_colors?.map(([value, color]) => <span key={value}><i style={{ background: color }} />{value}°</span>)}
+          {options.cover && relief?.land_cover_classes?.map(({ code, name, color }) => <span key={code}><i style={{ background: color }} />{name}</span>)}
+        </div>}
+        {baseError && <div className="map-unavailable">Capas locales · mapa base no disponible</div>}
+      </div>
+      {flow && <div className="map-foot"><button className="button button-small" type="button" onClick={() => setAnimate(!animate)}>{animate ? <Pause size={14} /> : <Play size={14} />}{animate ? 'Pausar' : 'Animar flujo'}</button><span>Trayectorias D8 calculadas. El movimiento de los puntos es ilustrativo y no representa velocidad ni profundidad.</span></div>}
+    </section>
+  )
+}
