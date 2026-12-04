@@ -1,10 +1,11 @@
-import { StrictMode, useEffect, useState } from 'react'
+import { StrictMode, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowDownToLine, BarChart3, BookOpen, BrainCircuit, ChevronDown, ChevronRight, CloudRain, Droplets, FlaskConical, Gauge,
   LayoutDashboard, Map as MapIcon, MapPin, Menu, Moon, SlidersHorizontal, Sun, Waves, X,
 } from 'lucide-react'
 import MapPanel from './MapPanel'
+import { OutletPanel, ScenarioMapPanel, type Catchment, type Coordinate, type ScenarioMap } from './SpatialAnalysis'
 import type { TerrainSurface } from './TerrainView'
 import { api, format } from './api'
 import {
@@ -88,6 +89,17 @@ function App() {
   const [terrainBusy, setTerrainBusy] = useState(false)
   const [terrainError, setTerrainError] = useState('')
   const [contours, setContours] = useState(false)
+  const [catchment, setCatchment] = useState<Catchment | null>(null)
+  const [catchmentBusy, setCatchmentBusy] = useState(false)
+  const [catchmentError, setCatchmentError] = useState('')
+  const [outletCandidate, setOutletCandidate] = useState<Coordinate | null>(null)
+  const [pickingOutlet, setPickingOutlet] = useState(false)
+  const [runoffMap, setRunoffMap] = useState<ScenarioMap | null>(null)
+
+  const pickOutlet = useCallback((coordinate: Coordinate) => {
+    setOutletCandidate(coordinate)
+    setPickingOutlet(false)
+  }, [])
 
   function go(next: Page) {
     if (page !== next) {
@@ -154,6 +166,7 @@ function App() {
     if (!data?.stations.length) return
     setRainBusy(true)
     setRainError('')
+    setRain(null)
     try {
       const output = await api<RainResult>('/api/precipitation', {
         basin: targetBasin ?? undefined, stations: data.stations, cell_size_m: cell, band_width_mm: band, power,
@@ -181,10 +194,25 @@ function App() {
     finally { setRainBusy(false) }
   }
 
+  async function selectRainInterval(timestamp: string) {
+    if (!rainData?.records || rainData.timestamp === timestamp) return
+    const stations = rainData.records
+      .filter((record) => record.timestamp === timestamp)
+      .map(({ id, longitude, latitude, precipitation_mm }) => ({ id, longitude, latitude, precipitation_mm }))
+    if (!stations.length) return
+    const next = { ...rainData, timestamp, stations }
+    setRainData(next)
+    setRain(null)
+    await calculateRain(next)
+  }
+
   async function loadBasin(file: File) {
     try {
       const next = normalizeBasin(JSON.parse(await file.text()))
       setBasin(next)
+      setCatchment(null)
+      setOutletCandidate(null)
+      setRain(null)
       setRainError('')
       if (rainData) await calculateRain(rainData, next)
     } catch (error) { setRainError((error as Error).message) }
@@ -200,6 +228,29 @@ function App() {
       setTerrainFile(file ?? null)
     } catch (error) { setTerrainError((error as Error).message) }
     finally { setTerrainBusy(false) }
+  }
+
+  async function delineateOutlet(coordinate: Coordinate) {
+    setPickingOutlet(false)
+    setCatchmentBusy(true)
+    setCatchmentError('')
+    const parameters = new URLSearchParams({
+      longitude: String(coordinate.longitude), latitude: String(coordinate.latitude),
+    })
+    const body = new FormData()
+    if (terrainFile) body.set('file', terrainFile)
+    try {
+      const output = await api<Catchment>(`/api/terrain/catchment?${parameters}`, body)
+      setCatchment(output)
+      setOutletCandidate(null)
+      setBasin(output.basin)
+      setRain(null)
+      if (rainData) await calculateRain(rainData, output.basin)
+    } catch (error) {
+      setCatchmentError((error as Error).message)
+    } finally {
+      setCatchmentBusy(false)
+    }
   }
 
   function reset() {
@@ -218,6 +269,10 @@ function App() {
     boundary={boundary} urban={urban} basin={basin} thiessen={rain?.thiessen} isohyets={rain?.isohyets}
     flow={terrain?.flow_paths} stations={rainData?.stations ?? []} relief={relief} synthetic={synthetic} dark={dark}
     overlay={overlay} dense={page === 'panel'} catalog={catalog} hydrography={hydrography} subzones={subzones} contours={terrainFile && contours ? terrain?.contours as Geography : officialContours} showContours={contours} terrainSurface={terrain?.surface as TerrainSurface | undefined}
+    onOutletPick={page === 'territorio' && pickingOutlet ? pickOutlet : undefined}
+    outlet={(page === 'territorio' ? outletCandidate : null) ?? catchment?.outlet}
+    basinLabel={catchment ? 'Cuenca delimitada · D8' : undefined}
+    runoffDifference={page === 'escenarios' ? runoffMap?.map : undefined} runoffMethod={method}
   />
   const kpis = [
     { icon: CloudRain, label: 'Precipitación', value: format(input.precipitation_mm), unit: 'mm', tag: `${format(input.intensity_mm_h)} mm/h · ${format(input.duration_minutes)} min`, color: 'sky' },
@@ -278,12 +333,22 @@ function App() {
           {kpiGrid}
           <div className="dashboard-grid"><div className="module-stack">{map}<Comparison rows={scenarioResults} method={method} onOpen={() => go('escenarios')} /></div>{settings}</div>
         </>}
-        {page === 'territorio' && <div className="module-stack">{map}<Terrain terrain={terrain} file={terrainFile} busy={terrainBusy} error={terrainError} onFile={(file) => void loadTerrain(file)} onLoad={() => void loadTerrain()} contours={contours} setContours={setContours} /></div>}
+        {page === 'territorio' && <div className="module-stack">
+          <OutletPanel candidate={outletCandidate} picking={pickingOutlet} togglePicking={() => setPickingOutlet(!pickingOutlet)}
+            result={catchment} error={catchmentError} busy={catchmentBusy || terrainBusy} onRun={(coordinate) => void delineateOutlet(coordinate)}
+            onApply={() => {
+              if (!catchment) return
+              setInput((current) => ({ ...current, area_km2: catchment.area_km2 }))
+              go('escorrentia')
+            }} />
+          {map}
+          <Terrain terrain={terrain} file={terrainFile} busy={terrainBusy || catchmentBusy} error={terrainError} onFile={(file) => void loadTerrain(file)} onLoad={() => void loadTerrain()} contours={contours} setContours={setContours} />
+        </div>}
         {page === 'precipitacion' && <div className="module-stack">
           <Precipitation rain={rain} data={rainData} source={rainSource} busy={rainBusy} error={rainError}
             band={band} setBand={setBand} cell={cell} setCell={setCell} power={power} setPower={setPower}
             onFile={(file) => void loadRain(file)} onDemo={() => void loadRain()} onBasin={(file) => void loadBasin(file)}
-            onCalculate={() => void calculateRain()} setOverlay={(layer) => {
+            onCalculate={() => void calculateRain()} onInterval={(timestamp) => void selectRainInterval(timestamp)} setOverlay={(layer) => {
               setOverlay(layer)
               document.getElementById('mapa-precipitacion')?.scrollIntoView({ block: 'center' })
             }} onApply={(amount) => {
@@ -296,7 +361,10 @@ function App() {
         {page === 'escorrentia' && <>{kpiGrid}<div className="dashboard-grid runoff-grid"><Methodology result={result} />{settings}</div></>}
         {page === 'escenarios' && <div className="module-stack"><div className="action-row">
           <SlidersHorizontal size={18} /><select aria-label="Método comparado" value={method} onChange={(event) => setMethod(event.target.value as Method)}><option value="rational">Método racional</option><option value="scs_cn">Método SCS-CN</option></select>
-        </div><Comparison rows={scenarioResults} method={method} detailed onOpen={() => {}} />{map}</div>}
+        </div><Comparison rows={scenarioResults} method={method} detailed onOpen={() => {}} />
+          <ScenarioMapPanel basin={basin} baseline={input} method={method} rainfallZones={rain?.thiessen} synthetic={synthetic} onResult={setRunoffMap} />
+          {map}
+        </div>}
         {page === 'modelos' && <Learning />}
         {page === 'resultados' && <Reports rows={scenarioResults} geography={selectedGeography} method={method} runoff={result} rain={rain} />}
         {page === 'metodologia' && <Methodology result={result} />}

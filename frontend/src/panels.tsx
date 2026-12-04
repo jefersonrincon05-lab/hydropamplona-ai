@@ -201,22 +201,25 @@ export function scenarioRows(rows: ScenarioResult[], method: Method) {
   }))
 }
 
-export function Precipitation({ rain, data, source, busy, error, band, setBand, cell, setCell, power, setPower, onFile, onDemo, onBasin, onCalculate, onApply, setOverlay }: {
+export function Precipitation({ rain, data, source, busy, error, band, setBand, cell, setCell, power, setPower, onFile, onDemo, onBasin, onCalculate, onInterval, onApply, setOverlay }: {
   rain: RainResult | null; data: RainData | null; source: string; busy: boolean; error: string;
   band: number; setBand: (band: number) => void; cell: number; setCell: (cell: number) => void;
   power: number; setPower: (power: number) => void; onFile: (file: File) => void; onDemo: () => void;
-  onBasin: (file: File) => void; onCalculate: () => void; onApply: (amount: number) => void;
+  onBasin: (file: File) => void; onCalculate: () => void; onInterval: (timestamp: string) => void; onApply: (amount: number) => void;
   setOverlay: (overlay: 'thiessen' | 'isohyets') => void
 }) {
-  const records = data?.records ?? []
-  const group = new Map<string, number[]>()
-  for (const row of records) {
+  const group = new Map<string, { depth: number; count: number }>()
+  for (const row of data?.records ?? []) {
     if (!row.timestamp) continue
-    group.set(row.timestamp, [...(group.get(row.timestamp) ?? []), row.precipitation_mm])
+    const interval = group.get(row.timestamp) ?? { depth: 0, count: 0 }
+    interval.depth += row.precipitation_mm
+    interval.count += 1
+    group.set(row.timestamp, interval)
   }
-  const columns = Array.from(group.entries()).sort(([a], [b]) => a.localeCompare(b)).slice(-48).map(([timestamp, values]) => ({
-    timestamp, mm: values.reduce((a, b) => a + b, 0) / values.length, count: values.length,
+  const intervals = [...group.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([timestamp, { depth, count }]) => ({
+    timestamp, mm: depth / count, count,
   }))
+  const columns = intervals.slice(-48)
   const max = Math.max(1, ...columns.map((row) => row.mm))
   return <div className="module-stack">
     <section className="card">
@@ -227,9 +230,16 @@ export function Precipitation({ rain, data, source, busy, error, band, setBand, 
           <FileInput label="Importar cuenca GeoJSON" accept=".geojson,.json" disabled={busy} onFile={onBasin} />
           <button className="button" type="button" disabled={busy} onClick={onDemo}><FlaskConical size={16} /> Cargar muestra sintética</button>
         </div>
-        <p className="muted compact">Columnas requeridas: <code>id</code>, <code>longitude</code>, <code>latitude</code> y <code>precipitation_mm</code>. Agrega <code>timestamp</code> en ISO 8601 para ver el historial. La interpolación usa el intervalo más reciente.</p>
+        <p className="muted compact">Columnas requeridas: <code>id</code>, <code>longitude</code>, <code>latitude</code> y <code>precipitation_mm</code>. Agrega <code>timestamp</code> en ISO 8601, sin zona horaria, para ver el historial. Registra la lluvia de cada intervalo en mm. El análisis utiliza únicamente la fecha y hora seleccionadas.</p>
         {source && <Notice>{source}</Notice>}
         {error && <Notice warning>{error}</Notice>}
+        {intervals.length > 0 && <div className="action-row">
+          <label className="select-field">Fecha y hora de análisis
+            <select disabled={busy} value={data?.timestamp ?? intervals.at(-1)?.timestamp} onChange={(event) => onInterval(event.target.value)}>
+              {[...intervals].reverse().map(({ timestamp, count }) => <option key={timestamp} value={timestamp}>{timestamp.replace('T', ' ')} · {count} {count === 1 ? 'punto' : 'puntos'}</option>)}
+            </select>
+          </label>
+        </div>}
         <div className="action-row precipitation-parameters">
           <label>Tamaño de celda (m)<input type="number" min="50" step="50" value={cell} onChange={(event) => setCell(Number(event.target.value))} /></label>
           <label>Intervalo de isoyetas (mm)<input type="number" min="0.1" step="0.1" value={band} onChange={(event) => setBand(Number(event.target.value))} /></label>
@@ -240,7 +250,7 @@ export function Precipitation({ rain, data, source, busy, error, band, setBand, 
       </div>
     </section>
     {rain && <section className="card">
-      <CardHeader title="Comparación de métodos" subtitle={`Área analizada ${format(rain.area_km2, 3)} km² · celda IDW ${format(rain.grid_cell_size_m)} m`} icon={<BarChart3 size={19} />} />
+      <CardHeader title="Comparación de métodos" subtitle={`Área analizada ${format(rain.area_km2, 3)} km² · celda IDW ${format(rain.grid_cell_size_m)} m${data?.timestamp ? ` · ${data.timestamp.replace('T', ' ')}` : ''}`} icon={<BarChart3 size={19} />} />
       <div className="panel-body module-stack">
         <div className="rain-methods">
           {([
@@ -257,10 +267,10 @@ export function Precipitation({ rain, data, source, busy, error, band, setBand, 
       </div>
     </section>}
     {columns.length > 0 && <section className="card">
-      <CardHeader title="Hietograma" subtitle="Media aritmética registrada en cada marca temporal, hasta 48 intervalos" icon={<BarChart3 size={19} />} />
+      <CardHeader title="Hietograma" subtitle="Media aritmética de lluvia (mm) por intervalo · hasta 48 marcas recientes" icon={<BarChart3 size={19} />} />
       <div className="panel-body module-stack">
-        <div className="hyetogram" aria-label="Hietograma por intervalo" role="list">
-          {columns.map(({ timestamp, mm }) => <div role="listitem" key={timestamp} className="hyetogram-column" title={`${timestamp} · ${format(mm, 2)} mm`} aria-label={`${timestamp} · ${format(mm, 2)} milímetros`}>
+        <div className="hyetogram" aria-label="Hietograma en milímetros por intervalo" role="list">
+          {columns.map(({ timestamp, mm }) => <div role="listitem" key={timestamp} className="hyetogram-column" title={`${timestamp.replace('T', ' ')} · ${format(mm, 2)} mm`} aria-label={`${timestamp} · ${format(mm, 2)} milímetros`}>
             <i style={{ height: `${mm * 100 / max}%` }} />
           </div>)}
         </div>

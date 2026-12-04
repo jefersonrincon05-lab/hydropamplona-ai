@@ -117,6 +117,7 @@ h1, h2, h3, p { margin: 0; }
 .map-window { position: relative; min-height: 435px; overflow: hidden; background: #dce8e3; isolation: isolate; }
 .map-dense .map-window { min-height: 391px; }
 .leaflet-view { position: absolute; inset: 0; background: #e2e8dd; }
+.leaflet-view.outlet-picking, .outlet-picking .leaflet-interactive { cursor: crosshair; }
 [data-theme="dark"] .leaflet-view { background: #172a38; }
 .leaflet-container .leaflet-control-attribution { font-size: 8.25px; max-width: calc(100% - 38px); line-height: 1.3; background: #fffdf5e8; color: #354651; padding: 2px 5px; overflow-wrap: anywhere; }
 .leaflet-container .leaflet-control-attribution a { color: #24466b; }

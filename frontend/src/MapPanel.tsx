@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import { Compass, Layers3, Maximize, Minus, Plus, LocateFixed, Map, Play, Pause } from 'lucide-react'
-import type { GeoJsonObject, Geography, Relief, Station } from './types'
+import type { GeoJsonObject, Geography, Method, Relief, Station } from './types'
+import type { Coordinate } from './SpatialAnalysis'
 import { api, format, saveLocal } from './api'
 import TerrainView, { type TerrainSurface } from './TerrainView'
 import 'leaflet/dist/leaflet.css'
@@ -25,6 +26,11 @@ interface Props {
   showContours: boolean
   terrainSurface?: TerrainSurface
   overlay?: 'thiessen' | 'isohyets'
+  runoffDifference?: Geography
+  runoffMethod?: Method
+  onOutletPick?: (coordinate: Coordinate) => void
+  outlet?: Coordinate | null
+  basinLabel?: string
 }
 
 interface Layers {
@@ -45,10 +51,15 @@ interface Layers {
 
 const palette = ['#35b9aa', '#6ca7c8', '#7771c5', '#e1ac60', '#ad7cbd', '#52ab75']
 const rainPalette = ['#b3e6ed', '#6dc5d6', '#37a5bd', '#317fa4', '#4465a4', '#50478d']
+const differenceColors = { decrease: '#2476a3', neutral: '#eaedf0', increase: '#bd4a28' }
 const baseAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>'
 
 export default function MapPanel(props: Props) {
-  const { boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dense, dark, overlay, catalog, contours, hydrography, subzones, showContours, terrainSurface } = props
+  const {
+    boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dense,
+    dark, overlay, catalog, contours, hydrography, subzones, showContours, terrainSurface,
+    runoffDifference, runoffMethod, onOutletPick, outlet, basinLabel = 'Cuenca importada',
+  } = props
   const container = useRef<HTMLDivElement>(null)
   const mapCard = useRef<HTMLElement>(null)
   const mapWindow = useRef<HTMLDivElement>(null)
@@ -64,6 +75,10 @@ export default function MapPanel(props: Props) {
   const [localSurface, setLocalSurface] = useState<TerrainSurface | null>(null)
   const [meshError, setMeshError] = useState(false)
   const [baseError, setBaseError] = useState(false)
+  const differenceField = runoffMethod === 'scs_cn' ? 'delta_scs_cn_mm' : 'delta_rational_mm'
+  const differenceMagnitude = Math.max(0, ...(runoffDifference?.features ?? []).map(
+    (feature) => Math.abs(Number(feature.properties?.[differenceField]) || 0),
+  ))
 
   useEffect(() => {
     if (!container.current) return
@@ -97,6 +112,16 @@ export default function MapPanel(props: Props) {
       map.current.fitBounds(bounds, { padding: [36, 40], maxZoom: 14 })
     }
   }, [boundary, basin])
+
+  useEffect(() => {
+    const current = map.current
+    if (!current || !onOutletPick) return
+    setMode('2d')
+    const pick = ({ latlng }: L.LeafletMouseEvent) =>
+      onOutletPick({ latitude: latlng.lat, longitude: L.Util.wrapNum(latlng.lng, [-180, 180], true) })
+    current.on('click', pick)
+    return () => { current.off('click', pick) }
+  }, [onOutletPick])
 
   useEffect(() => {
     setOptions((current) => ({ ...current, contours: showContours }))
@@ -139,7 +164,7 @@ export default function MapPanel(props: Props) {
       },
       attribution: 'Subzonas hidrográficas · IDEAM',
     }).addTo(layers)
-    if (thiessen && options.thiessen) L.geoJSON(thiessen, {
+    if (!runoffDifference && thiessen && options.thiessen) L.geoJSON(thiessen, {
       style: (feature) => {
         const id = thiessen.features.findIndex((item) => item === feature)
         return { color: '#246366', fillColor: palette[Math.max(0, id) % palette.length], weight: 1.4, fillOpacity: 0.46 }
@@ -151,7 +176,7 @@ export default function MapPanel(props: Props) {
         layer.bindTooltip(content)
       },
     }).addTo(layers)
-    if (isohyets && options.isohyets) L.geoJSON(isohyets, {
+    if (!runoffDifference && isohyets && options.isohyets) L.geoJSON(isohyets, {
       style: (feature) => {
         const index = isohyets.features.findIndex((item) => item === feature)
         return { color: '#347f9f', fillColor: rainPalette[Math.max(0, index) % rainPalette.length], weight: 1.1, fillOpacity: 0.59 }
@@ -166,6 +191,22 @@ export default function MapPanel(props: Props) {
         layer.bindTooltip(content)
       },
     }).addTo(layers)
+    if (runoffDifference) L.geoJSON(runoffDifference, {
+      style: (feature) => {
+        const delta = Number(feature?.properties?.[differenceField]) || 0
+        const color = Math.abs(delta) < 1e-7 ? differenceColors.neutral
+          : delta < 0 ? differenceColors.decrease : differenceColors.increase
+        return {
+          color: '#56626c', weight: 1, fillColor: color,
+          fillOpacity: differenceMagnitude ? 0.34 + 0.49 * Math.abs(delta) / differenceMagnitude : 0.75,
+        }
+      },
+      onEachFeature: (feature, layer) => {
+        const label = document.createElement('span')
+        label.textContent = `Cambio de lámina: ${format(Number(feature.properties?.[differenceField]), 2)} mm`
+        layer.bindTooltip(label)
+      },
+    }).addTo(layers)
     if (boundary && options.boundary) L.geoJSON(boundary, {
       style: { color: dark ? '#64d8d1' : '#098b88', weight: 2.1, fillColor: '#57c2b4', fillOpacity: 0.09, dashArray: '6 4', interactive: false },
       attribution: 'Límite municipal · IGAC',
@@ -177,6 +218,10 @@ export default function MapPanel(props: Props) {
     if (basin) L.geoJSON(basin, {
       style: { color: '#855bcc', weight: 2, fillOpacity: 0.04, interactive: false },
     }).addTo(layers)
+    if (outlet) L.circleMarker([outlet.latitude, outlet.longitude], {
+      radius: 7, color: '#fff', weight: 2, fillColor: '#694db1', fillOpacity: 1,
+      interactive: !onOutletPick,
+    }).bindTooltip('Punto de salida').addTo(layers)
     if (flow && options.flow) L.geoJSON(flow, {
       style: { color: '#2675bf', weight: 1.3, opacity: 0.72, interactive: false },
     }).addTo(layers)
@@ -201,7 +246,7 @@ export default function MapPanel(props: Props) {
       }
     }
     return () => { layers.remove() }
-  }, [boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dark, options, catalog, contours, hydrography, subzones])
+  }, [boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dark, options, catalog, contours, hydrography, subzones, runoffDifference, differenceField, differenceMagnitude, outlet, onOutletPick])
 
   useEffect(() => {
     if (!map.current || !flow || !options.flow || !animate) return
@@ -256,8 +301,8 @@ export default function MapPanel(props: Props) {
     ['subzones', 'Subzonas · IDEAM', !!subzones],
     ['catalog', 'Estaciones · IDEAM', !!catalog],
     ['stations', synthetic ? 'Puntos sintéticos' : 'Estaciones importadas', stations.length > 0],
-    ['thiessen', 'Polígonos de Thiessen', !!thiessen],
-    ['isohyets', 'Franjas de isoyetas', !!isohyets],
+    ['thiessen', 'Polígonos de Thiessen', !!thiessen && !runoffDifference],
+    ['isohyets', 'Franjas de isoyetas', !!isohyets && !runoffDifference],
     ['flow', 'Trayectorias D8', !!flow],
   ]
   const legend = toggles.filter(([key, , available]) => options[key] && available && key !== 'relief')
@@ -303,7 +348,7 @@ export default function MapPanel(props: Props) {
       </div>}
       {exportError && <div className="notice notice-warning">{exportError}</div>}
       <div className="map-window" ref={mapWindow} hidden={mode !== '2d'}>
-        <div className="leaflet-view" ref={container} />
+        <div className={`leaflet-view${onOutletPick ? ' outlet-picking' : ''}`} ref={container} />
         <div className="map-control map-north" aria-label="Norte hacia arriba"><Compass size={18} /><b>N</b></div>
         <div className="map-controls" aria-label="Controles del mapa">
           <button type="button" title="Acercar" aria-label="Acercar" onClick={() => map.current?.zoomIn()}><Plus size={17} /></button>
@@ -323,7 +368,14 @@ export default function MapPanel(props: Props) {
             }} /> {label}
           </label>)}
         </div>}
-        {legend.length > 0 && <div className="map-legend"><strong>Leyenda</strong>{legend.map(([key, label]) => <span key={key}><i className={`legend-${key}`} />{label}</span>)}{basin && <span><i className="legend-basin" />Cuenca importada</span>}
+        {(legend.length > 0 || runoffDifference || basin) && <div className="map-legend"><strong>Leyenda</strong>{legend.map(([key, label]) => <span key={key}><i className={`legend-${key}`} />{label}</span>)}{basin && <span><i className="legend-basin" />{basinLabel}</span>}
+          {outlet && <span><i style={{ background: '#694db1' }} />Punto de salida</span>}
+          {runoffDifference && <>
+            <strong>Cambio de lámina (mm)</strong>
+            <span><i style={{ background: differenceColors.decrease }} />Reducción</span>
+            <span><i style={{ background: differenceColors.neutral }} />Sin cambio</span>
+            <span><i style={{ background: differenceColors.increase }} />Aumento</span>
+          </>}
           {options.slope && relief?.slope_degrees_colors?.map(([value, color]) => <span key={value}><i style={{ background: color }} />{value}°</span>)}
           {options.cover && relief?.land_cover_classes?.map(({ code, name, color }) => <span key={code}><i style={{ background: color }} />{name}</span>)}
         </div>}

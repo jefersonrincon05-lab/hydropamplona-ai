@@ -1,0 +1,155 @@
+import { useEffect, useState } from 'react'
+import { ArrowDownToLine, GitCompareArrows, MapPin } from 'lucide-react'
+import { api, download, format, saveLocal } from './api'
+import { CardHeader, Notice, scenarioInput, scenarios, Table } from './panels'
+import type { Basin, Geography, Method, RunoffInput } from './types'
+
+export type Coordinate = { longitude: number; latitude: number }
+
+export interface Catchment {
+  basin: Basin
+  outlet: Coordinate & { snap_distance_m: number }
+  area_km2: number
+  cells: number
+  touches_dem_edge: boolean
+  touches_nodata: boolean
+}
+
+interface Metrics {
+  precipitation_mm: number
+  rational: { runoff_mm: number; losses_mm: number; volume_m3: number }
+  scs_cn: { runoff_mm: number; losses_mm: number; volume_m3: number }
+}
+
+export interface ScenarioMap {
+  map: Geography
+  spatial_model: 'thiessen' | 'uniform'
+  area_km2: number
+  baseline: Metrics
+  alternative: Metrics
+  difference: Metrics
+}
+
+export function OutletPanel({ candidate, picking, togglePicking, result, error, busy, onRun, onApply }: {
+  candidate: Coordinate | null
+  picking: boolean
+  togglePicking: () => void
+  result: Catchment | null
+  error: string
+  busy: boolean
+  onRun: (coordinate: Coordinate) => void
+  onApply: () => void
+}) {
+  const [longitude, setLongitude] = useState('')
+  const [latitude, setLatitude] = useState('')
+  useEffect(() => {
+    if (candidate) {
+      setLongitude(candidate.longitude.toFixed(7))
+      setLatitude(candidate.latitude.toFixed(7))
+    }
+  }, [candidate])
+
+  return <section className="card">
+    <CardHeader title="Delimitar cuenca desde un punto de salida" subtitle="Área contribuyente derivada del DEM mediante D8" icon={<MapPin size={19} />} />
+    <div className="panel-body module-stack">
+      <form className="action-row precipitation-parameters" onSubmit={(event) => {
+        event.preventDefault()
+        onRun({ longitude: Number(longitude), latitude: Number(latitude) })
+      }}>
+        <button type="button" className="button" aria-pressed={picking} disabled={busy} onClick={togglePicking}>{picking ? 'Cancelar selección' : 'Elegir salida en el mapa'}</button>
+        <label>Longitud (°)<input type="number" step="any" min="-180" max="180" required disabled={busy} value={longitude} onChange={(event) => setLongitude(event.target.value)} /></label>
+        <label>Latitud (°)<input type="number" step="any" min="-90" max="90" required disabled={busy} value={latitude} onChange={(event) => setLatitude(event.target.value)} /></label>
+        <button type="submit" className="button button-primary" disabled={busy}>{busy ? 'Procesando…' : 'Delimitar cuenca'}</button>
+      </form>
+      {picking && <p className="muted" role="status">Selecciona el punto de salida en el mapa 2D. También puedes escribir las coordenadas.</p>}
+      {error && <Notice warning>{error}</Notice>}
+      {result && <>
+        <div className="action-row">
+          <strong>{format(result.area_km2, 4)} km²</strong>
+          <span>{format(result.cells, 0)} celdas contribuyentes</span>
+          <span>Ajuste al centro de celda: {format(result.outlet.snap_distance_m, 1)} m</span>
+        </div>
+        {(result.touches_dem_edge || result.touches_nodata) && <Notice warning>El área contribuyente toca el borde del DEM o celdas sin datos. Puede estar incompleta.</Notice>}
+        <div className="action-row">
+          <button type="button" className="button button-primary" onClick={onApply}>Usar área en el simulador</button>
+          <button type="button" className="button" onClick={() => {
+            const collection = { type: 'FeatureCollection', features: [result.basin] }
+            saveLocal(new Blob([JSON.stringify(collection)], { type: 'application/geo+json' }), 'cuenca-d8.geojson')
+          }}><ArrowDownToLine size={16} /> Cuenca GeoJSON</button>
+        </div>
+      </>}
+      <p className="muted">D8 emplea el descenso local de mayor pendiente. Las depresiones y zonas planas sin vecino más bajo interrumpen el flujo.</p>
+    </div>
+  </section>
+}
+
+export function ScenarioMapPanel({ basin, baseline, method, rainfallZones, synthetic, onResult }: {
+  basin: Basin | null
+  baseline: RunoffInput
+  method: Method
+  rainfallZones?: Geography
+  synthetic: boolean
+  onResult: (result: ScenarioMap | null) => void
+}) {
+  const [selection, setSelection] = useState('')
+  const [result, setResult] = useState<ScenarioMap | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [exportError, setExportError] = useState('')
+  useEffect(() => {
+    onResult(null)
+    setResult(null)
+    setError('')
+    setExportError('')
+    const option = scenarios.find(({ id }) => id === selection)
+    if (!basin || !option) {
+      setBusy(false)
+      return
+    }
+    const controller = new AbortController()
+    setBusy(true)
+    api<ScenarioMap>('/api/scenarios/map', {
+      basin, baseline, alternative: scenarioInput(baseline, option), rainfall_zones: rainfallZones,
+    }, controller.signal).then((output) => {
+      setResult(output)
+      onResult(output)
+    }).catch((failure: Error) => {
+      if (!controller.signal.aborted) setError(failure.message)
+    }).finally(() => {
+      if (!controller.signal.aborted) setBusy(false)
+    })
+    return () => controller.abort()
+  }, [basin, baseline, selection, rainfallZones, onResult])
+
+  const rows = result ? [
+    ['Lluvia media (mm)', result.baseline.precipitation_mm, result.alternative.precipitation_mm, result.difference.precipitation_mm],
+    ['Escorrentía media (mm)', result.baseline[method].runoff_mm, result.alternative[method].runoff_mm, result.difference[method].runoff_mm],
+    ['Volumen (m³)', result.baseline[method].volume_m3, result.alternative[method].volume_m3, result.difference[method].volume_m3],
+  ].map(([metric, base, alternative, change]) => ({ metric, base, alternative, change })) : []
+
+  return <section className="card">
+    <CardHeader title="Comparación espacial de escorrentía" subtitle="Cambio de lámina entre los parámetros activos y un escenario alternativo" icon={<GitCompareArrows size={19} />} />
+    <div className="panel-body module-stack">
+      {!basin && <Notice>Importa una cuenca en Precipitación o delimítala en Territorio para calcular la comparación espacial.</Notice>}
+      <div className="action-row">
+        <label>Escenario alternativo <select value={selection} onChange={(event) => setSelection(event.target.value)} disabled={!basin}>
+          <option value="">Seleccionar escenario</option>
+          {scenarios.filter(({ id }) => id !== 'reference').map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select></label>
+        {busy && <span role="status">Calculando diferencia espacial…</span>}
+      </div>
+      {error && <Notice warning>{error}</Notice>}
+      {result && <>
+        <p className="muted">{format(result.area_km2, 3)} km² · {result.spatial_model === 'thiessen' ? 'Distribución relativa por Thiessen' : 'Lluvia uniforme en la cuenca'}. {result.spatial_model === 'thiessen' && synthetic ? 'Distribución basada en lluvia sintética.' : ''}</p>
+        <Table rows={rows} columns={[[ 'metric', 'Indicador' ], ['base', 'Base'], ['alternative', 'Alternativa'], ['change', 'Alternativa − base']]} />
+        <div className="action-row">{(['geojson', 'gpkg'] as const).map((format) => <button type="button" key={format} className="button" onClick={() => {
+          setExportError('')
+          void download(`/api/export/${format}`, `comparacion-escorrentia.${format}`, { geography: result.map })
+            .catch((failure: Error) => setExportError(failure.message))
+        }}><ArrowDownToLine size={16} /> {format === 'geojson' ? 'GeoJSON' : 'GeoPackage'}</button>)}</div>
+        {exportError && <Notice warning>{exportError}</Notice>}
+      </>}
+      <p className="muted">El mapa muestra diferencias de lámina de escorrentía en mm. Los parámetros de suelo y cobertura se aplican por igual a cada zona del escenario.</p>
+    </div>
+  </section>
+}

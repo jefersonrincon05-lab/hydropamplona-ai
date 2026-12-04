@@ -35,11 +35,8 @@ export interface Station {
   precipitation_mm: number
 }
 
-export interface RainRecord {
-  id: string
-  timestamp?: string
-  precipitation_mm: number
-  [key: string]: unknown
+export interface RainRecord extends Station {
+  timestamp?: string | null
 }
 
 export interface RainResult {
@@ -57,6 +54,7 @@ export interface RainResult {
 export interface RainData {
   stations: Station[]
   records?: RainRecord[]
+  timestamp?: string | null
   provenance?: unknown
   scenario?: Partial<RunoffInput>
 }
