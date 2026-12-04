@@ -72,10 +72,36 @@ export interface TerrainConditioning {
   references?: string[]
 }
 
+/** Malla regular para la vista 3D (ver backend/terrain.py::_scene). */
+export interface Scene3D {
+  rows: number
+  columns: number
+  /** Afín de los centros de vértice: x = a·(col+½) + b·(fila+½) + c; y = d·(col+½) + e·(fila+½) + f. */
+  transform: [number, number, number, number, number, number]
+  elevation_m: (number | null)[]
+  /** Ajuste afín de lon/lat WGS84 a x/y del CRS de la malla. */
+  geo_to_grid?: [number, number, number, number, number, number]
+  spacing_m?: number
+  geo_fit_max_error_m?: number
+  aggregation?: string
+  /** Red D8 a resolución completa: [x1, y1, x2, y2, …] en el CRS de la malla. */
+  network?: { segments_m: number[]; area_km2: number[]; threshold_km2: number; note?: string }
+}
+
+export interface TerrainDem {
+  source: string
+  description: string
+  streams?: string
+  burn_depth_m?: number
+  streams_file?: string
+  buildings_file?: string | null
+}
+
 export interface TerrainResult {
   flow_paths?: Geography
   conditioning?: TerrainConditioning
-  dem?: { source: string; description: string; streams?: string; burn_depth_m?: number }
+  scene?: Scene3D
+  dem?: TerrainDem
   [key: string]: unknown
 }
 

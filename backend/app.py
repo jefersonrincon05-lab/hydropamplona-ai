@@ -6,6 +6,7 @@ from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -16,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 DIST = ROOT / "frontend" / "dist"
 app = FastAPI(title="HydroPamplona AI", version="0.1.0")
+# Las mallas 3D y los GeoJSON se comprimen bien (≈ 4:1).
+app.add_middleware(GZipMiddleware, minimum_size=2048)
 
 
 @app.exception_handler(ValueError)
@@ -249,6 +252,7 @@ BUNDLED_DEMS = {
         "burn_depth_m": 5.0,
         "description": "Copernicus GLO-30, DSM de ~30 m, alturas EGM2008",
         "streams_description": "Drenaje sencillo IGAC 1:25 000",
+        "buildings": None,
     },
     "cabecera": {
         "dem": "pamplona-dtm-cabecera-4m.tif",
@@ -259,6 +263,7 @@ BUNDLED_DEMS = {
             "por la fuente [verificar]; no se mezcla con el DSM del municipio."
         ),
         "streams_description": "Drenaje sencillo y doble IGAC 1:1000",
+        "buildings": "pamplona-edificaciones-cabecera.geojson",
     },
 }
 DemSource = Literal["municipio", "cabecera"]
@@ -300,7 +305,9 @@ def dem_metadata(source: str | None) -> dict:
         return {"source": "archivo", "description": "DEM cargado por el usuario, sin quema de cauces"}
     entry = BUNDLED_DEMS[source]
     return {"source": source, "description": entry["description"],
-            "streams": entry["streams_description"], "burn_depth_m": entry["burn_depth_m"]}
+            "streams": entry["streams_description"], "burn_depth_m": entry["burn_depth_m"],
+            "streams_file": f"/data/{entry['streams']}",
+            "buildings_file": f"/data/{entry['buildings']}" if entry["buildings"] else None}
 
 
 @lru_cache(maxsize=4)
@@ -372,6 +379,7 @@ PUBLIC_DATA = {
     "pamplona-pendientes.png", "pamplona-estaciones.geojson",
     "pamplona-hidrografia.geojson", "pamplona-subzonas.geojson",
     "pamplona-dtm-cabecera-2m.tif", "pamplona-dtm-cabecera-4m.tif", "pamplona-drenaje-cabecera.geojson",
+    "pamplona-edificaciones-cabecera.geojson",
 }
 
 
