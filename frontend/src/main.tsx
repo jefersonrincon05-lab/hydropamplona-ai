@@ -13,6 +13,7 @@ import {
 import type { ScenarioResult } from './panels'
 import type { Basin, Geography, Method, RainData, RainResult, Relief, Runoff, RunoffInput, TerrainResult, TerrainSource } from './types'
 import { useVersion, VersionBadge } from './version'
+import ClimateContext from './ClimateContext'
 import './styles.css'
 
 const CityView = lazy(() => import('./CityView'))
@@ -390,6 +391,7 @@ function App() {
               go('escorrentia')
             }} />
           <div id="mapa-precipitacion">{map}</div>
+          <ClimateContext />
         </div>}
         {page === 'escorrentia' && <>{kpiGrid}<div className="dashboard-grid runoff-grid"><Methodology result={result} />{settings}</div></>}
         {page === 'escenarios' && <div className="module-stack"><div className="action-row">

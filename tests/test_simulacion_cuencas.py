@@ -150,3 +150,19 @@ def test_global_watershed_reference_is_parsed_without_network(monkeypatch):
     # 0,03° × 0,03° a 7,4° N ≈ 3,31 km × 3,32 km.
     assert data["area_km2"] == pytest.approx(11.0, rel=0.02)
     assert "MERIT" in data["source"]
+
+
+def test_nasa_power_summary_is_served_with_its_caveats():
+    data = client.get("/data/pamplona-nasa-power.json").json()
+    precipitation = data["precipitacion"]
+    assert len(precipitation["mensual_media_mm"]) == 12
+    assert sum(precipitation["mensual_media_mm"]) == pytest.approx(precipitation["anual_media_mm"], rel=0.02)
+    assert set(precipitation["maxima_por_duracion_y_año_mm"]) == {"1h", "3h", "6h", "24h"}
+    assert any("IDF" in warning for warning in data["advertencias"])
+    assert "NASA" in data["fuente"]
+
+
+def test_frontend_does_not_use_tile_services_that_require_keys():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "frontend" / "src" / "MapPanel.tsx").read_text(encoding="utf-8")
+    assert "cartocdn" not in source and "tile.openstreetmap.org" in source

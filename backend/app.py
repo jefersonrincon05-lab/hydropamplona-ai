@@ -546,7 +546,7 @@ PUBLIC_DATA = {
     "pamplona-pendientes.png", "pamplona-estaciones.geojson",
     "pamplona-hidrografia.geojson", "pamplona-subzonas.geojson",
     "pamplona-dtm-cabecera-2m.tif", "pamplona-dtm-cabecera-4m.tif", "pamplona-drenaje-cabecera.geojson",
-    "pamplona-edificaciones-cabecera.geojson",
+    "pamplona-edificaciones-cabecera.geojson", "pamplona-nasa-power.json",
 }
 
 

@@ -1302,7 +1302,7 @@ export default function CityView({ version, basin, onCatchment, onUseCatchment }
       <label className="city-inline">Ajuste de la salida al cauce: <select value={snapRadius} onChange={(event) => setSnapRadius(Number(event.target.value))}>{[0, 10, 25, 50, 100].map((value) => <option key={value} value={value}>{value ? `${value} m` : 'sin ajuste'}</option>)}</select></label>
       {catchmentState && <p className="city-note">{catchmentState}</p>}
       {catchment && <CatchmentSummary catchment={catchment} />}
-      {globalBasin && <p className="city-note">{globalBasin.state || <>Global Watershed: <b>{decimals.format(globalBasin.area_km2 ?? NaN)} km²</b> (línea morada discontinua) frente a {decimals.format(catchment?.area_km2 ?? NaN)} km² locales ({decimals.format((((catchment?.area_km2 ?? 0) - (globalBasin.area_km2 ?? 0)) / (globalBasin.area_km2 || 1)) * 100)} %). {globalBasin.note} {globalBasin.license}</>}</p>}
+      {globalBasin && <p className="city-note">{globalBasin.state || <>Global Watershed: <b>{decimals.format(globalBasin.area_km2 ?? NaN)} km²</b> (línea morada discontinua) frente a {decimals.format(catchment?.area_km2 ?? NaN)} km² locales ({decimals.format((((catchment?.area_km2 ?? 0) - (globalBasin.area_km2 ?? 0)) / (globalBasin.area_km2 || 1)) * 100)} %). {(catchment?.area_km2 ?? 0) < 0.2 * (globalBasin.area_km2 ?? 0) ? 'Global Watershed desplaza la salida al río MERIT más cercano, por eso su cuenca es mucho mayor. ' : ''}{globalBasin.note} {globalBasin.license}</>}</p>}
     </div>}
 
     {tool !== 'consulta' && <div className="city-card city-measure">
