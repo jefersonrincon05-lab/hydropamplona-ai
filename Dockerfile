@@ -9,9 +9,9 @@ FROM python:3.12-slim
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements.txt ./
-COPY backend/ backend/
-COPY data/ data/
-COPY --from=frontend /build/dist frontend/dist
+COPY --chown=10001:10001 backend/ backend/
+COPY --chown=10001:10001 data/ data/
+COPY --chown=10001:10001 --from=frontend /build/dist frontend/dist
 RUN python -m pip install --no-cache-dir -r requirements.txt \
     && useradd --uid 10001 --create-home hydro
 USER hydro

@@ -24,3 +24,11 @@ jobs:
       - run: npm ci --prefix frontend
       - run: npm run build --prefix frontend
       - run: python -m pytest -q
+      - name: Compilar y comprobar el contenedor
+        run: |
+          docker build -t hydropamplona-ai:ci .
+          container=$(docker run --rm -d --memory 512m -p 127.0.0.1:3300:3000 hydropamplona-ai:ci)
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:3300/api/health
+          curl -fsS http://127.0.0.1:3300/ | grep -q 'HydroPamplona AI'
+          curl -fsS -o /dev/null http://127.0.0.1:3300/data/pamplona.geojson
