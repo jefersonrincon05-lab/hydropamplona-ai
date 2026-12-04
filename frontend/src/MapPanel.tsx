@@ -26,6 +26,8 @@ interface Props {
   subzones: Geography | null
   showContours: boolean
   terrainScene?: Scene3D
+  /** Se llama al abrir el 3D sin terreno procesado, para pedir el terreno con red D8. */
+  onNeedTerrain?: () => void
   terrainDem?: TerrainDem
   overlay?: 'thiessen' | 'isohyets'
   runoffDifference?: Geography
@@ -59,7 +61,7 @@ const baseAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright
 export default function MapPanel(props: Props) {
   const {
     boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dense,
-    dark, overlay, catalog, contours, hydrography, subzones, showContours, terrainScene, terrainDem,
+    dark, overlay, catalog, contours, hydrography, subzones, showContours, terrainScene, terrainDem, onNeedTerrain,
     runoffDifference, runoffMethod, onOutletPick, outlet, basinLabel = 'Cuenca importada',
   } = props
   const container = useRef<HTMLDivElement>(null)
@@ -276,6 +278,10 @@ export default function MapPanel(props: Props) {
   }, [flow, animate, options.flow])
 
   useEffect(() => {
+    if (mode === '3d' && !terrainScene) onNeedTerrain?.()
+  }, [mode, terrainScene, onNeedTerrain])
+
+  useEffect(() => {
     if (mode !== '3d' || terrainScene || localSurface) return
     const controller = new AbortController()
     api<{ elevations_m: (number | null)[][]; bounds: [[number, number], [number, number]] }>(
@@ -369,7 +375,7 @@ export default function MapPanel(props: Props) {
             <TerrainView
               scene={(terrainScene ?? localSurface)!}
               overlays={{ flow, streams: scene3d.streams, basin, buildings: scene3d.buildings, outlet }}
-              caption={terrainDem?.description ?? (terrainScene ? 'DEM cargado por el usuario.' : 'Procesa un terreno en Territorio para ver la malla detallada y la red D8.')}
+              caption={terrainDem?.description ?? (terrainScene ? 'DEM cargado por el usuario.' : 'Vista previa: cargando el terreno procesado con la red D8…')}
             />
           </Suspense>
           : <p className="muted">{meshError ? 'No se pudo cargar la malla de elevación.' : 'Cargando la malla de elevación…'}</p>}

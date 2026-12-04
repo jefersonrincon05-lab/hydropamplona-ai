@@ -1,4 +1,4 @@
-import { StrictMode, useCallback, useEffect, useState } from 'react'
+import { StrictMode, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowDownToLine, BarChart3, BookOpen, BrainCircuit, ChevronDown, ChevronRight, CloudRain, Droplets, FlaskConical, Gauge,
@@ -87,6 +87,7 @@ function App() {
   const [terrain, setTerrain] = useState<TerrainResult | null>(null)
   const [terrainFile, setTerrainFile] = useState<File | null>(null)
   const [terrainSource, setTerrainSource] = useState<TerrainSource>('municipio')
+  const terrainRequested = useRef(false)
   const [terrainBusy, setTerrainBusy] = useState(false)
   const [terrainError, setTerrainError] = useState('')
   const [contours, setContours] = useState(false)
@@ -232,6 +233,15 @@ function App() {
     finally { setTerrainBusy(false) }
   }
 
+  // El 3D pide el terreno del municipio una sola vez si aún no se ha procesado ninguno.
+  const requestTerrain = useCallback(() => {
+    if (!terrainRequested.current) {
+      terrainRequested.current = true
+      void loadTerrain()
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   async function delineateOutlet(coordinate: Coordinate) {
     setPickingOutlet(false)
     setCatchmentBusy(true)
@@ -270,7 +280,7 @@ function App() {
   const map = <MapPanel
     boundary={boundary} urban={urban} basin={basin} thiessen={rain?.thiessen} isohyets={rain?.isohyets}
     flow={terrain?.flow_paths} stations={rainData?.stations ?? []} relief={relief} synthetic={synthetic} dark={dark}
-    overlay={overlay} dense={page === 'panel'} catalog={catalog} hydrography={hydrography} subzones={subzones} contours={(terrain?.contours as Geography | undefined) ?? officialContours} showContours={contours} terrainScene={terrain?.scene} terrainDem={terrain?.dem}
+    overlay={overlay} dense={page === 'panel'} catalog={catalog} hydrography={hydrography} subzones={subzones} contours={(terrain?.contours as Geography | undefined) ?? officialContours} showContours={contours} terrainScene={terrain?.scene} terrainDem={terrain?.dem} onNeedTerrain={requestTerrain}
     onOutletPick={page === 'territorio' && pickingOutlet ? pickOutlet : undefined}
     outlet={(page === 'territorio' ? outletCandidate : null) ?? catchment?.outlet}
     basinLabel={catchment ? `Cuenca delimitada · D8 · ${catchment.dem.source === 'archivo' ? 'DEM cargado' : catchment.dem.source === 'cabecera' ? 'DTM cabecera 4 m' : 'DSM municipio 30 m'}` : undefined}
