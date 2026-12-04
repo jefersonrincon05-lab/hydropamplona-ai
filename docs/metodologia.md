@@ -21,6 +21,10 @@ La geometría de entrada es un Polygon o MultiPolygon válido en WGS 84 (longitu
 
 D8 usa el vecino descendente de mayor gradiente según la distancia entre centros. La acumulación representa número de celdas contribuyentes, incluida la celda actual. Las depresiones y bordes pueden aparecer como salidas de la grilla. La animación comunica el sentido de los enlaces calculados. Carece de velocidad física, tiempo de viaje, calado y propagación hidráulica. No sustenta pronósticos de inundación.
 
+La delimitación recorre la red D8 en sentido inverso desde la celda que contiene el punto elegido. Se informa el centro de la celda y el desplazamiento respecto del punto original. El área se calcula con la resolución métrica del DEM y el número de celdas contribuyentes. El resultado se exporta a WGS 84. Si alcanza el borde de la grilla o de una zona sin datos, el área puede estar incompleta. El DEM integrado representa la superficie, incluida vegetación e infraestructura. Contrastar los resultados con cartografía y observaciones antes de utilizar límites para ingeniería. [GRASS: delimitación desde un punto de salida](https://grass.osgeo.org/grass-stable/manuals/r.water.outlet.html)
+
+La comparación espacial calcula alternativa menos base sobre la misma cuenca. Con zonas de Thiessen, conserva el patrón relativo de lluvia y lo escala a la precipitación media indicada en cada escenario. Cuando no hay un patrón disponible se usa lluvia uniforme. Para cada zona se calculan láminas, pérdidas y volumen. Las láminas de cuenca se ponderan por área y el volumen total suma las contribuciones. Cada escenario aplica un C y un CN efectivos comunes. Los mapas describen generación de escorrentía en la superficie. El cálculo espacial carece de tránsito y no combina caudales máximos de las zonas.
+
 Los modelos experimentales se ajustan y evalúan sobre muestras sintéticas separadas de reproducibilidad definida. MAE y RMSE se expresan en mm de escorrentía y R² es adimensional. Las métricas solo caracterizan la reproducción de la función de referencia en ese conjunto. Hace falta una evaluación con eventos observados independientes para uso predictivo.
 
 ## Referencias

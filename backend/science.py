@@ -13,7 +13,7 @@ from statistics import fmean
 import numpy as np
 from pyproj import CRS, Transformer
 from shapely import force_2d, line_merge, orient_polygons, segmentize, union_all
-from shapely.errors import GEOSException
+from shapely.errors import ShapelyError
 from shapely.geometry import LineString, Polygon, mapping, shape
 from shapely.ops import transform
 
@@ -44,7 +44,7 @@ def _local_basin(basin):
     geometry = basin.get("geometry") if basin.get("type") == "Feature" else basin
     try:
         geographic = force_2d(shape(geometry))
-    except (TypeError, ValueError, KeyError, AttributeError, GEOSException) as error:
+    except (TypeError, ValueError, KeyError, AttributeError, IndexError, ShapelyError) as error:
         raise ValueError("No se pudo interpretar el límite GeoJSON.") from error
     if geographic.geom_type not in {"Polygon", "MultiPolygon"} or geographic.is_empty or not geographic.is_valid:
         raise ValueError("El límite debe ser un polígono o multipolígono GeoJSON válido.")
@@ -331,6 +331,7 @@ def precipitation(
         projected, depths, coordinates, cell_size_m, band_width_mm, idw_power
     )
     contours = [
+        LineString() if lower.is_empty or upper.is_empty else
         line_merge(union_all(_line_parts(lower.boundary.intersection(upper.boundary))))
         for lower, upper in zip(isohyet_regions, isohyet_regions[1:])
     ]

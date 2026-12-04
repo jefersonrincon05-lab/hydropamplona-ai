@@ -19,10 +19,10 @@ Abrir [http://localhost:3000](http://localhost:3000). FastAPI publica los contra
 
 ## Uso
 
-1. Explorar las capas disponibles en el mapa. Cargar un polígono o multipolígono GeoJSON WGS 84 para sustituir la delimitación municipal de ejemplo.
-2. Cargar un CSV UTF-8 o un Excel XLSX. La primera fila requiere `id,longitud,latitud,precipitacion_mm`. La tabla puede incluir `fecha` en ISO 8601 sin zona horaria, con el mismo intervalo de acumulación en todas las estaciones comparadas. La API conserva las filas históricas y selecciona inicialmente la fecha más reciente. Usar un punto como separador decimal en CSV delimitado por coma.
+1. Explorar las capas disponibles en el mapa. En Territorio, seleccionar una salida para delimitar el área contribuyente con el DEM. En Precipitación también se puede cargar un polígono o multipolígono GeoJSON WGS 84.
+2. Cargar un CSV UTF-8 o un Excel XLSX. La primera fila requiere `id,longitud,latitud,precipitacion_mm`. La tabla puede incluir `fecha` en ISO 8601 sin zona horaria, con el mismo intervalo de acumulación en todas las estaciones comparadas. La interfaz abre el intervalo más reciente y permite escoger otro para recalcular. Usar un punto como separador decimal en CSV delimitado por coma.
 3. Comparar precipitación aritmética, Thiessen e isoyetas. Revisar las franjas, pesos y áreas.
-4. Alterar los parámetros del simulador y comparar escenarios. Los campos hidrológicos precargados sirven para explorar el método.
+4. Alterar los parámetros del simulador y comparar escenarios. Con una cuenca activa, seleccionar una alternativa para mapear la diferencia de lámina respecto de los parámetros activos. Los campos hidrológicos precargados sirven para explorar el método.
 5. Consultar el análisis topográfico disponible o subir un GeoTIFF de elevación con CRS declarado y valores en metros. Exportar los resultados desde la interfaz.
 
 El territorio administrativo sirve como contexto. La estimación de caudales para una cuenca real requiere delimitarla y caracterizarla con insumos verificados. La herramienta no es una modelación hidráulica validada.

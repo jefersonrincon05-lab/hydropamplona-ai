@@ -4,11 +4,13 @@ import math
 import fiona
 import numpy as np
 import pytest
+from pyproj import Transformer
 from rasterio.crs import CRS
 from rasterio.io import MemoryFile
 from rasterio.transform import from_origin
+from shapely.geometry import Point, shape
 
-from backend.terrain import analyze_dem, export_dem, export_geopackage
+from backend.terrain import analyze_dem, delineate_catchment, export_dem, export_geopackage
 
 
 def geotiff(values, *, crs="EPSG:9377", transform=None):
@@ -82,6 +84,36 @@ def test_invalid_dem_is_reported():
         analyze_dem(b"un archivo de texto")
     with pytest.raises(ValueError, match="elevaciones válidas"):
         analyze_dem(geotiff([[np.nan, np.nan]]))
+
+
+def test_catchment_traces_diagonal_upstream_cells_without_the_downstream_cell():
+    dem = geotiff([[15, np.nan, 12], [np.nan, 10, np.nan], [np.nan, np.nan, 4]])
+    to_geo = Transformer.from_crs(9377, 4326, always_xy=True)
+    click = to_geo.transform(5_000_034, 1_999_937)
+    result = delineate_catchment(dem, *click)
+    assert result["cells"] == 3
+    assert result["area_km2"] == pytest.approx(3 * 20 * 40 / 1e6)
+    assert result["outlet"]["snap_distance_m"] == pytest.approx(5)
+    assert result["outlet"]["row"] == result["outlet"]["column"] == 1
+    assert result["touches_dem_edge"] and result["touches_nodata"]
+    geometry = shape(result["basin"]["geometry"])
+    assert geometry.geom_type == "MultiPolygon" and geometry.is_valid
+    assert geometry.contains(Point(*to_geo.transform(5_000_030, 1_999_940)))
+    assert not geometry.covers(Point(*to_geo.transform(5_000_050, 1_999_900)))
+    assert json.dumps(result, allow_nan=False)
+
+
+def test_catchment_outlet_checks_data_bounds_and_local_flat():
+    dem = geotiff([[10, np.nan, 10], [10, 10, 10], [10, 10, 10]])
+    to_geo = Transformer.from_crs(9377, 4326, always_xy=True)
+    with pytest.raises(ValueError, match="fuera del DEM"):
+        delineate_catchment(dem, *to_geo.transform(5_001_000, 1_999_000))
+    with pytest.raises(ValueError, match="sin datos"):
+        delineate_catchment(dem, *to_geo.transform(5_000_030, 1_999_980))
+    result = delineate_catchment(dem, *to_geo.transform(5_000_030, 1_999_940))
+    assert result["cells"] == 1
+    assert not result["touches_dem_edge"] and result["touches_nodata"]
+    assert result["basin"]["geometry"]["type"] == "Polygon"
 
 
 def test_geopackage_round_trip(tmp_path):

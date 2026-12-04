@@ -78,3 +78,54 @@ def test_tabular_report_exports():
     assert load_workbook(io.BytesIO(xlsx.content)).active["B2"].value == 3.2
     pdf = client.post("/api/export/pdf", json=data)
     assert pdf.content.startswith(b"%PDF")
+
+
+def test_scenario_map_uses_common_basin_and_effective_cover():
+    basin = {
+        "type": "Polygon",
+        "coordinates": [[[-72.69, 7.36], [-72.67, 7.36], [-72.67, 7.38],
+                         [-72.69, 7.38], [-72.69, 7.36]]],
+    }
+    baseline = {"precipitation_mm": 50, "intensity_mm_h": 50,
+                "runoff_coefficient": 0.4, "curve_number": 72}
+    alternative = {**baseline, "impervious_pct": 50}
+    result = client.post("/api/scenarios/map", json={
+        "basin": basin, "baseline": baseline, "alternative": alternative,
+    })
+    assert result.status_code == 200, result.text
+    mapped = result.json()
+    assert mapped["spatial_model"] == "uniform"
+    assert mapped["baseline"]["rational"]["runoff_mm"] == 20
+    assert mapped["difference"]["rational"]["runoff_mm"] == pytest.approx(12.5)
+    assert mapped["difference"]["rational"]["volume_m3"] == pytest.approx(12500 * mapped["area_km2"])
+    assert mapped["map"]["features"][0]["properties"]["delta_rational_mm"] == pytest.approx(12.5)
+    malformed = client.post("/api/scenarios/map", json={
+        "basin": {"type": "Feature", "geometry": {"type": "Desconocido", "coordinates": [0, 0]}},
+        "baseline": baseline, "alternative": alternative,
+    })
+    assert malformed.status_code == 422
+
+
+def test_catchment_from_bundled_dem_matches_d8_accumulation():
+    terrain = client.get("/api/terrain").json()
+    flow = terrain["flow_paths"]["features"][0]
+    longitude, latitude = flow["geometry"]["coordinates"][0]
+    response = client.post("/api/terrain/catchment", params={"longitude": longitude, "latitude": latitude})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["basin"]["geometry"]["type"] in {"Polygon", "MultiPolygon"}
+    assert result["area_km2"] == pytest.approx(flow["properties"]["upstream_area_km2"])
+    assert result["cells"] == flow["properties"]["upstream_cells"]
+    assert result["outlet"]["snap_distance_m"] < 0.01
+    event = client.get("/api/demo").json()
+    rain = client.post("/api/precipitation", json={
+        "basin": result["basin"], "stations": event["stations"], "cell_size_m": 400, "band_width_mm": 10,
+    })
+    assert rain.status_code == 200, rain.text
+    assert any(band["area_km2"] == 0 for band in rain.json()["isohyet_areas"])
+    mapped = client.post("/api/scenarios/map", json={
+        "basin": result["basin"], "rainfall_zones": rain.json()["thiessen"],
+        "baseline": event["scenario"], "alternative": {**event["scenario"], "precipitation_mm": 80},
+    })
+    assert mapped.status_code == 200, mapped.text
+    assert mapped.json()["spatial_model"] == "thiessen"

@@ -17,9 +17,16 @@ import numpy as np
 from pyproj import CRS as Projection, Transformer
 from rasterio.crs import CRS
 from rasterio.errors import RasterioError
+from rasterio.features import shapes
 from rasterio.io import MemoryFile
 from rasterio.transform import Affine
 from rasterio.warp import Resampling, calculate_default_transform, reproject
+from scipy.ndimage import binary_dilation
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import breadth_first_order
+from shapely import make_valid, orient_polygons
+from shapely.geometry import mapping, shape
+from shapely.ops import transform as transform_geometry, unary_union
 
 MAX_CELLS = 1_500_000
 MAX_FEATURES = 8_000
@@ -161,7 +168,7 @@ def _process(contents: bytes) -> Terrain:
     return Terrain(elevation, transform, crs, units_assumed, direction, accumulation, downstream)
 
 
-def _positions(transform: Affine, columns: np.ndarray, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _positions(transform: Affine, columns, rows):
     x = transform.a * (columns + 0.5) + transform.b * (rows + 0.5) + transform.c
     y = transform.d * (columns + 0.5) + transform.e * (rows + 0.5) + transform.f
     return x, y
@@ -278,6 +285,98 @@ def analyze_dem(contents: bytes) -> dict:
         "contours": contours,
         "surface": _surface(terrain),
         "flow_paths": _flow_paths(terrain, to_geo),
+    }
+
+
+def _contributing_cells(downstream: np.ndarray, row: int, column: int) -> np.ndarray:
+    """Invierte los enlaces D8 y visita todas las celdas aguas arriba."""
+    flat = downstream.ravel()
+    connected = np.flatnonzero(flat >= 0)
+    upstream = csr_matrix(
+        (np.ones(connected.size, dtype=np.uint8), (flat[connected], connected)),
+        shape=(flat.size, flat.size),
+    )
+    outlet = row * downstream.shape[1] + column
+    cells = breadth_first_order(upstream, outlet, directed=True, return_predecessors=False)
+    mask = np.zeros(flat.size, dtype=bool)
+    mask[cells] = True
+    return mask.reshape(downstream.shape)
+
+
+def _polygon_parts(geometry):
+    if geometry.geom_type == "Polygon":
+        yield geometry
+    elif geometry.geom_type in ("MultiPolygon", "GeometryCollection"):
+        for part in geometry.geoms:
+            yield from _polygon_parts(part)
+
+
+def delineate_catchment(contents: bytes, longitude: float, latitude: float) -> dict:
+    """Delimita las celdas D8 que drenan al punto de salida seleccionado.
+
+    La búsqueda inversa parte de la celda que contiene el punto introducido.
+    Conserva la cuadrícula del DEM analizado como límite de resolución.
+    https://grass.osgeo.org/grass-stable/manuals/r.water.outlet.html
+    """
+    if not (math.isfinite(longitude) and math.isfinite(latitude)
+            and -180 <= longitude <= 180 and -90 <= latitude <= 90):
+        raise ValueError("El punto de salida requiere longitud y latitud WGS84 válidas.")
+    terrain = _process(contents)
+    to_grid = Transformer.from_crs(4326, terrain.crs, always_xy=True)
+    to_geo = Transformer.from_crs(terrain.crs, 4326, always_xy=True)
+    x, y = to_grid.transform(longitude, latitude)
+    inverse = ~terrain.transform
+    column_fraction = inverse.a * x + inverse.b * y + inverse.c
+    row_fraction = inverse.d * x + inverse.e * y + inverse.f
+    height, width = terrain.elevation.shape
+    if not (0 <= row_fraction < height and 0 <= column_fraction < width):
+        raise ValueError("El punto de salida cae fuera del DEM.")
+    row, column = math.floor(row_fraction), math.floor(column_fraction)
+    if not np.isfinite(terrain.elevation[row, column]):
+        raise ValueError("El punto de salida cae en una celda sin datos en el DEM.")
+
+    mask = _contributing_cells(terrain.downstream, row, column)
+    cells = int(mask.sum())
+    area_km2 = float(cells * abs(terrain.transform.determinant) / 1e6)
+    touches_dem_edge = bool(mask[0].any() or mask[-1].any() or mask[:, 0].any() or mask[:, -1].any())
+    touches_nodata = bool((binary_dilation(mask, structure=np.ones((3, 3))) & ~np.isfinite(terrain.elevation)).any())
+    # La conectividad vectorial de cuatro vecinos mantiene como piezas
+    # separadas las celdas D8 que se tocan únicamente en una esquina.
+    parts = [
+        part
+        for geometry, _ in shapes(mask.astype(np.uint8), mask=mask, connectivity=4, transform=terrain.transform)
+        for part in _polygon_parts(make_valid(shape(geometry)))
+    ]
+    basin = orient_polygons(transform_geometry(to_geo.transform, unary_union(parts)))
+    center_x, center_y = _positions(terrain.transform, column, row)
+    outlet_longitude, outlet_latitude = to_geo.transform(center_x, center_y)
+    return {
+        "basin": {
+            "type": "Feature",
+            "geometry": mapping(basin),
+            "properties": {"name": "Cuenca contribuyente D8", "area_km2": area_km2, "cells": cells},
+        },
+        "outlet": {
+            "longitude": outlet_longitude,
+            "latitude": outlet_latitude,
+            "input_longitude": longitude,
+            "input_latitude": latitude,
+            "snap_distance_m": math.hypot(x - center_x, y - center_y),
+            "row": row,
+            "column": column,
+        },
+        "area_km2": area_km2,
+        "cells": cells,
+        "crs": terrain.crs.to_string(),
+        "touches_dem_edge": touches_dem_edge,
+        "touches_nodata": touches_nodata,
+        "method": "Trazado inverso sobre la dirección de flujo D8",
+        "limitations": (
+            "La salida se ajusta al centro de la celda que contiene el punto. El trazado conserva "
+            "las depresiones, no resuelve zonas planas y solo usa celdas válidas dentro del DEM. "
+            "El área se calcula con la superficie proyectada de las celdas contribuyentes. "
+            "La cuenca podría estar incompleta si alcanza el borde del DEM o una celda sin datos."
+        ),
     }
 
 

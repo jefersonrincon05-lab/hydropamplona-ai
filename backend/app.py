@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -104,11 +104,10 @@ def precipitation_api(request: PrecipitationInput):
     )
 
 
-class RunoffInput(BaseModel):
+class RunoffParameters(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
     precipitation_mm: float = Field(ge=0, le=100_000)
     intensity_mm_h: float = Field(ge=0, le=100_000)
-    area_km2: float = Field(gt=0, le=1_000_000)
     runoff_coefficient: float = Field(ge=0, le=1)
     curve_number: float = Field(ge=30, le=100)
     moisture: Literal["dry", "normal", "wet"] = "normal"
@@ -128,8 +127,11 @@ class RunoffInput(BaseModel):
         return self
 
 
-@app.post("/api/runoff")
-def runoff_api(request: RunoffInput):
+class RunoffInput(RunoffParameters):
+    area_km2: float = Field(gt=0, le=1_000_000)
+
+
+def surface_parameters(request: RunoffParameters):
     impervious = request.impervious_pct / 100
     vegetation = request.vegetation_pct / 100
     remainder = max(0, 1 - impervious - vegetation)
@@ -142,6 +144,12 @@ def runoff_api(request: RunoffInput):
     # Preserve the valid endpoints when the weighted sum rounds by one ulp.
     coefficient = min(1.0, max(0.0, coefficient))
     curve_number = min(100.0, max(30.0, curve_number))
+    return coefficient, curve_number, remainder
+
+
+@app.post("/api/runoff")
+def runoff_api(request: RunoffInput):
+    coefficient, curve_number, remainder = surface_parameters(request)
     result = runoff(request.precipitation_mm, request.intensity_mm_h, request.area_km2,
                     coefficient, curve_number, moisture=request.moisture,
                     concentration_minutes=request.concentration_minutes,
@@ -149,6 +157,27 @@ def runoff_api(request: RunoffInput):
     return {**result, "composition": {"effective_coefficient": coefficient,
                                       "effective_curve_number": curve_number,
                                       "remainder_pct": remainder * 100}}
+
+
+class ScenarioInput(BaseModel):
+    basin: dict
+    baseline: RunoffParameters
+    alternative: RunoffParameters
+    rainfall_zones: dict | None = None
+
+
+@app.post("/api/scenarios/map")
+def scenario_map_api(request: ScenarioInput):
+    from .scenario import compare_runoff_map
+
+    def effective(parameters):
+        coefficient, curve_number, _ = surface_parameters(parameters)
+        return parameters.model_dump() | {"runoff_coefficient": coefficient, "curve_number": curve_number}
+
+    return compare_runoff_map(
+        basin_feature(request.basin), effective(request.baseline), effective(request.alternative),
+        rainfall_zones=request.rainfall_zones,
+    )
 
 
 def read_upload(file: UploadFile, limit: int) -> bytes:
@@ -233,6 +262,18 @@ def get_terrain():
 def custom_terrain(file: UploadFile = File()):
     from .terrain import analyze_dem
     return analyze_dem(read_upload(file, 32 * 1024**2))
+
+
+@app.post("/api/terrain/catchment")
+def terrain_catchment(
+    longitude: float = Query(ge=-180, le=180),
+    latitude: float = Query(ge=-90, le=90),
+    file: UploadFile | None = File(default=None),
+):
+    from .terrain import delineate_catchment
+
+    contents = default_dem().read_bytes() if file is None else read_upload(file, 32 * 1024**2)
+    return delineate_catchment(contents, longitude, latitude)
 
 
 def terrain_file(contents, layer):
