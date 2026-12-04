@@ -154,6 +154,14 @@ def test_bundled_terrains_are_conditioned_and_documented():
     assert result["cells"] == flow["properties"]["upstream_cells"]
     assert result["conditioning"]["burn_depth_m"] == 2.0
 
+    scene = cabecera["scene"]
+    assert scene["rows"] * scene["columns"] == len(scene["elevation_m"])
+    assert scene["geo_fit_max_error_m"] < 1
+    assert cabecera["dem"]["buildings_file"] == "/data/pamplona-edificaciones-cabecera.geojson"
+    compressed = client.get("/api/terrain", params={"fuente": "cabecera"}, headers={"Accept-Encoding": "gzip"})
+    assert compressed.headers.get("content-encoding") == "gzip"
+    assert client.get("/data/pamplona-edificaciones-cabecera.geojson").status_code == 200
+
     exported = client.get("/api/terrain/conditioned", params={"fuente": "cabecera"})
     assert exported.status_code == 200 and exported.content[:2] in (b"II", b"MM")
     assert client.get("/data/pamplona-drenaje-cabecera.geojson").status_code == 200

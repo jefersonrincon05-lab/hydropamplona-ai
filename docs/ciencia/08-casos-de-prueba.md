@@ -33,6 +33,9 @@ Las pruebas automáticas están en [`tests/test_verificacion_independiente.py`](
 | Meseta con una salida | 7×7, meseta a 50 m, borde a 60 m, salida a 40 m | Sin acondicionar < 25 celdas; acondicionado, 49 | Barnes et al. (2014) | `test_meseta_drena_hacia_su_unica_salida` |
 | Sin sumideros interiores | Grilla aleatoria de 15×13 con hueco NoData | Salidas solo en el borde o junto a NoData | Invariante | `test_acumulacion_conserva_celdas_y_no_deja_sumideros_interiores` |
 | Quema de cauce | Plano hacia el sur, línea diagonal quemada 5 m | La cuenca en el extremo crece por encima de una columna (10 celdas) | Lindsay (2016) | `test_quema_de_cauce_desvia_la_red_hacia_la_linea` |
+| Promedio de bloques | 3×3 con NoData, bloques de 2×2 | [[3, 15], [8, NaN]] | Cálculo a mano | `test_promedio_de_bloques_calculado_a_mano` |
+| Malla 3D georreferenciada | Plano de 6×9 | Afín, elevaciones y lon/lat → x/y con error < 1 cm | Invariante | `test_malla_3d_conserva_georreferencia_y_elevaciones` |
+| Red D8 de la malla | Plano de 40×40 hacia el este | 40·28 tramos de 30 m con área ≥ 0,01 km² | Cálculo a mano | `test_red_d8_de_la_malla_une_celdas_vecinas_sobre_el_umbral` |
 
 ## 8.2 Casos propuestos para los módulos nuevos
 

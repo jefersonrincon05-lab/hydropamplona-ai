@@ -6,7 +6,6 @@ import {
 } from 'lucide-react'
 import MapPanel from './MapPanel'
 import { OutletPanel, ScenarioMapPanel, type Catchment, type Coordinate, type ScenarioMap } from './SpatialAnalysis'
-import type { TerrainSurface } from './TerrainView'
 import { api, format } from './api'
 import {
   Comparison, Learning, Methodology, normalizeBasin, Notice, Precipitation, Reports, scenarioInput, scenarios, Simulation, Terrain,
@@ -271,7 +270,7 @@ function App() {
   const map = <MapPanel
     boundary={boundary} urban={urban} basin={basin} thiessen={rain?.thiessen} isohyets={rain?.isohyets}
     flow={terrain?.flow_paths} stations={rainData?.stations ?? []} relief={relief} synthetic={synthetic} dark={dark}
-    overlay={overlay} dense={page === 'panel'} catalog={catalog} hydrography={hydrography} subzones={subzones} contours={(terrain?.contours as Geography | undefined) ?? officialContours} showContours={contours} terrainSurface={terrain?.surface as TerrainSurface | undefined}
+    overlay={overlay} dense={page === 'panel'} catalog={catalog} hydrography={hydrography} subzones={subzones} contours={(terrain?.contours as Geography | undefined) ?? officialContours} showContours={contours} terrainScene={terrain?.scene} terrainDem={terrain?.dem}
     onOutletPick={page === 'territorio' && pickingOutlet ? pickOutlet : undefined}
     outlet={(page === 'territorio' ? outletCandidate : null) ?? catchment?.outlet}
     basinLabel={catchment ? `Cuenca delimitada · D8 · ${catchment.dem.source === 'archivo' ? 'DEM cargado' : catchment.dem.source === 'cabecera' ? 'DTM cabecera 4 m' : 'DSM municipio 30 m'}` : undefined}

@@ -377,3 +377,47 @@ def test_quema_de_cauce_desvia_la_red_hacia_la_linea():
     assert burned["cells"] > plain["cells"]
     assert burned["conditioning"]["burned_cells"] >= 10
     assert burned["conditioning"]["burn_depth_m"] == 5.0
+
+
+# --- Malla 3D y red D8 para la visualización --------------------------------
+
+def test_promedio_de_bloques_calculado_a_mano():
+    from backend.terrain import _block_mean
+
+    z = np.array([[1.0, 3.0, 10.0], [5.0, np.nan, 20.0], [7.0, 9.0, np.nan]])
+    # Bloques 2×2 con relleno NaN: (1+3+5)/3 = 3; (10+20)/2 = 15; (7+9)/2 = 8; vacío → NaN.
+    result = _block_mean(z, 2)
+    np.testing.assert_allclose(result, [[3.0, 15.0], [8.0, np.nan]])
+
+
+def test_malla_3d_conserva_georreferencia_y_elevaciones():
+    rows, columns = 6, 9
+    plane = 2000.0 + 3.0 * np.arange(rows)[:, None] - 2.0 * np.arange(columns)[None, :]
+    scene = analyze_dem(geotiff(plane))["scene"]
+    assert (scene["rows"], scene["columns"]) == (rows, columns)
+    a, b, c, d, e, f = scene["transform"]
+    assert (a, b, c, d, e, f) == (CELL_M, 0, ORIGIN[0], 0, -CELL_M, ORIGIN[1])
+    np.testing.assert_allclose(np.array(scene["elevation_m"]).reshape(rows, columns), plane)
+    # El ajuste afín lon/lat → x/y devuelve los centros de celda a menos de 1 cm en 270 m.
+    gx = scene["geo_to_grid"]
+    for row, col in ((0, 0), (5, 8), (3, 4)):
+        lon, lat = cell_lonlat(row, col)
+        x = gx[0] * lon + gx[1] * lat + gx[2]
+        y = gx[3] * lon + gx[4] * lat + gx[5]
+        assert math.hypot(x - (ORIGIN[0] + (col + 0.5) * CELL_M), y - (ORIGIN[1] - (row + 0.5) * CELL_M)) < 0.01
+    assert scene["geo_fit_max_error_m"] < 0.01
+
+
+def test_red_d8_de_la_malla_une_celdas_vecinas_sobre_el_umbral():
+    # Plano de 40×40 que cae hacia el este: la columna c acumula c+1 celdas de 900 m².
+    plane = np.tile(1000.0 - np.arange(40), (40, 1))
+    network = analyze_dem(geotiff(plane))["scene"]["network"]
+    segments = np.array(network["segments_m"]).reshape(-1, 4)
+    area = np.array(network["area_km2"])
+    assert network["threshold_km2"] == pytest.approx(0.01)
+    assert len(segments) == len(area) > 0
+    assert np.all(area >= 0.01)
+    # Umbral 0,01 km² = 11,1 celdas → columnas c ≥ 11 (12 celdas) hasta la 38 (la 39 es salida).
+    assert len(segments) == 40 * (38 - 11 + 1)
+    lengths = np.hypot(segments[:, 2] - segments[:, 0], segments[:, 3] - segments[:, 1])
+    np.testing.assert_allclose(lengths, CELL_M)

@@ -9,6 +9,9 @@ Salidas en ``data/``:
 - ``pamplona-drenaje-cabecera.geojson``: drenaje 1:1000 en EPSG:4326 para acondicionar
   el DTM (quema de cauces): líneas ``Drenaj_L`` (drenaje sencillo) y polígonos
   ``Drenaj_R`` (cauces de doble línea, entre ellos el río Pamplonita).
+- ``pamplona-edificaciones-cabecera.geojson``: huellas de ``Constr_R`` en EPSG:4326, solo
+  con la geometría y el código de dominio ``CTipo``. Se omiten ``CIdentif`` y ``CDescrip``.
+  La fuente no trae alturas ni número de pisos.
 
 Método: TIN lineal (triangulación de Delaunay) sobre los vértices de las curvas de
 nivel ``CNivel`` (intervalo de 1 m), evaluado en el centro de cada celda y recortado
@@ -146,11 +149,42 @@ def build_drainage(folder: Path) -> None:
     print(f"Drenaje: {len(features)} entidades")
 
 
+def build_buildings(folder: Path) -> None:
+    to_geo = Transformer.from_crs(CRS, 4326, always_xy=True)
+    features = []
+    with fiona.open(folder / "Constr_R.shp") as source:
+        for record in source:
+            geometry = force_2d(shape(record["geometry"])).simplify(0.3)
+            if geometry.is_empty:
+                continue
+            # Seis decimales de grado ≈ 0,1 m: suficiente para huellas de 1:1000.
+            geometry = shapely.transform(transform_geometry(to_geo.transform, geometry),
+                                         lambda xy: np.round(xy, 6))
+            features.append({
+                "type": "Feature",
+                "properties": {"codigo_dominio_igac": record["properties"]["CTipo"]},
+                "geometry": mapping(geometry),
+            })
+    document = {
+        "type": "FeatureCollection",
+        "fuente": "IGAC, Cartografía básica 1:1000, capa Constr_R (cabecera de Pamplona, 54518000)",
+        "licencia": LICENSE,
+        "metadatos_igac": METADATA_URL,
+        "nota": "Huellas sin altura: la fuente no informa altura ni pisos. CTipo es un dominio IGAC.",
+        "features": features,
+    }
+    (DIRECTORY / "pamplona-edificaciones-cabecera.geojson").write_text(
+        json.dumps(document, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8"
+    )
+    print(f"Edificaciones: {len(features)} huellas")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("carto1000", type=Path, help="Carpeta con los shapefiles IGAC 1:1000")
     folder = parser.parse_args().carto1000
     build_drainage(folder)
+    build_buildings(folder)
     build_dtm(folder)
 
 

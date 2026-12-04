@@ -85,9 +85,24 @@ En `tests/test_verificacion_independiente.py` (detalle en [08](08-casos-de-prueb
 
 El DTM y el drenaje de la cabecera derivan de la cartografía básica IGAC 1:1000 descargada de Colombia en Mapas. La ficha oficial de la cartografía 2025 de la cabecera identifica al IGAC como titular y declara la licencia CC BY 4.0. Los productos derivados y recortados incluyen la atribución en los metadatos del GeoTIFF y del GeoJSON. [Ficha ICDE](https://metadatos.icde.gov.co/geonetwork/srv/api/records/6429b9d8-1c8d-4861-a6ec-f2e5bb436195?language=all) · [Fuentes y licencias](../fuentes.md)
 
-## 13.6 Siguientes pasos
+## 13.6 Visualización 3D
+
+La vista «Ver 3D» del mapa se rehízo con WebGL (three.js, cargado solo al abrirla, ≈ 134 KB comprimidos):
+
+- **Malla.** `analyze_dem` devuelve `scene`: el DEM promediado por bloques hasta 320 vértices por lado. Para la cabecera son 232 × 279 vértices cada 16 m; para el municipio, 316 × 244 cada 123 m. La vista anterior usaba 48 × 48 puntos, con unos 80 m entre puntos en la cabecera. La respuesta se comprime con gzip.
+- **Red D8 a resolución completa.** `scene.network` contiene los tramos celda → destino con área contribuyente ≥ 0,01 km², hasta 15 000 tramos; en el municipio el umbral sube a ≈ 2 km² por ese límite. Se dibujan sobre la malla y se rotulan como área topográfica, no inundación.
+- **Capas sobre el terreno.** Cauces IGAC (en el municipio, ocultos al inicio porque la red 1:25 000 es muy densa), cuenca delimitada con su punto de salida, y huellas de edificaciones IGAC 1:1000 en la cabecera (`data/pamplona-edificaciones-cabecera.geojson`, 4281 polígonos, sin identificadores).
+- **Ubicación de las capas.** Las capas en lon/lat se sitúan con un ajuste afín a x/y del CRS de la malla. El error máximo en los vértices muestreados es de 0,09 m en la cabecera y 6,4 m en el municipio, menor que la separación de la malla en ambos casos.
+- **Edificios sin altura.** La capa `Constr_R` no informa alturas ni pisos. No se estiman con DSM − DTM mientras no se resuelva el desfase de datum de ≈ 3,5 m, así que solo se dibujan las huellas.
+- Escala vertical de 1× a 5×, giro, zoom y desplazamiento con el ratón.
+- Pruebas: `test_promedio_de_bloques_calculado_a_mano`, `test_malla_3d_conserva_georreferencia_y_elevaciones` y `test_red_d8_de_la_malla_une_celdas_vecinas_sobre_el_umbral`.
+
+El pico de memoria del servidor con ambos terrenos se mantiene en ≈ 360 MB.
+
+## 13.7 Siguientes pasos
 1. Resolver las mesetas con Barnes, Lehman y Mulla (2014b) en lugar de ε.
 2. Desplazar automáticamente el punto de salida a la celda de mayor acumulación en un radio dado, con la distancia reportada.
 3. Confirmar el datum vertical con el IGAC y unir ambos terrenos con una transición documentada.
 4. Comparar la cuenca del Pamplonita en un punto de control con la delimitación del POMCA de CORPONOR.
 5. Modelar puentes y coberturas como aberturas, y añadir líneas de quiebre (bordillos, vías) para el nivel 3.
+6. Hidráulica 2D sobre el DTM de 2 m: profundidad y velocidad del agua, que se podrían mostrar en esta misma vista 3D, rotuladas como no calibradas.

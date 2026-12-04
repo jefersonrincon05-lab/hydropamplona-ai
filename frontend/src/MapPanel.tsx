@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import { Compass, Layers3, Maximize, Minus, Plus, LocateFixed, Map, Play, Pause } from 'lucide-react'
-import type { GeoJsonObject, Geography, Method, Relief, Station } from './types'
+import type { GeoJsonObject, Geography, Method, Relief, Scene3D, Station, TerrainDem } from './types'
 import type { Coordinate } from './SpatialAnalysis'
 import { api, format, saveLocal } from './api'
-import TerrainView, { type TerrainSurface } from './TerrainView'
+// three.js solo se descarga al abrir la vista 3D.
+const TerrainView = lazy(() => import('./TerrainView'))
 import 'leaflet/dist/leaflet.css'
 
 interface Props {
@@ -24,7 +25,8 @@ interface Props {
   hydrography: Geography | null
   subzones: Geography | null
   showContours: boolean
-  terrainSurface?: TerrainSurface
+  terrainScene?: Scene3D
+  terrainDem?: TerrainDem
   overlay?: 'thiessen' | 'isohyets'
   runoffDifference?: Geography
   runoffMethod?: Method
@@ -57,7 +59,7 @@ const baseAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright
 export default function MapPanel(props: Props) {
   const {
     boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dense,
-    dark, overlay, catalog, contours, hydrography, subzones, showContours, terrainSurface,
+    dark, overlay, catalog, contours, hydrography, subzones, showContours, terrainScene, terrainDem,
     runoffDifference, runoffMethod, onOutletPick, outlet, basinLabel = 'Cuenca importada',
   } = props
   const container = useRef<HTMLDivElement>(null)
@@ -72,7 +74,8 @@ export default function MapPanel(props: Props) {
   const [animate, setAnimate] = useState(false)
   const [mode, setMode] = useState<'2d' | '3d'>('2d')
   const [exportError, setExportError] = useState('')
-  const [localSurface, setLocalSurface] = useState<TerrainSurface | null>(null)
+  const [localSurface, setLocalSurface] = useState<Scene3D | null>(null)
+  const [scene3d, setScene3d] = useState<{ streams: Geography | null; buildings: Geography | null }>({ streams: null, buildings: null })
   const [meshError, setMeshError] = useState(false)
   const [baseError, setBaseError] = useState(false)
   const differenceField = runoffMethod === 'scs_cn' ? 'delta_scs_cn_mm' : 'delta_rational_mm'
@@ -273,22 +276,41 @@ export default function MapPanel(props: Props) {
   }, [flow, animate, options.flow])
 
   useEffect(() => {
-    if (mode !== '3d' || terrainSurface || localSurface) return
+    if (mode !== '3d' || terrainScene || localSurface) return
     const controller = new AbortController()
     api<{ elevations_m: (number | null)[][]; bounds: [[number, number], [number, number]] }>(
       '/data/pamplona-malla.json', undefined, controller.signal,
     ).then(({ elevations_m, bounds }) => {
+      // Malla de respaldo en grados, con una escala métrica local (equirectangular).
       const [[south, west], [north, east]] = bounds
-      const longitudeScale = 111_320 * Math.cos((south + north) / 2 * Math.PI / 180)
+      const rows = elevations_m.length
+      const columns = elevations_m[0]?.length ?? 0
+      const kx = 111_320 * Math.cos((south + north) / 2 * Math.PI / 180)
+      const ky = 110_574
+      const width = (east - west) * kx
+      const height = (north - south) * ky
       setLocalSurface({
-        elevation_m: elevations_m,
-        x_m: elevations_m.map((row) => row.map((_value, column) => column / (row.length - 1) * (east - west) * longitudeScale)),
-        y_m: elevations_m.map((row, index) => row.map(() => (1 - index / (elevations_m.length - 1)) * (north - south) * 110_574)),
+        rows, columns, elevation_m: elevations_m.flat(),
+        transform: [width / columns, 0, 0, 0, -height / rows, height],
+        geo_to_grid: [kx, 0, -west * kx, 0, ky, -south * ky],
+        spacing_m: width / columns,
+        aggregation: 'Malla de vista previa del DSM Copernicus',
       })
       setMeshError(false)
     }).catch(() => { if (!controller.signal.aborted) setMeshError(true) })
     return () => controller.abort()
-  }, [mode, terrainSurface, localSurface])
+  }, [mode, terrainScene, localSurface])
+
+  useEffect(() => {
+    if (mode !== '3d') return
+    const controller = new AbortController()
+    const load = (path?: string | null) => path
+      ? api<Geography>(path, undefined, controller.signal).catch(() => null)
+      : Promise.resolve(null)
+    void Promise.all([load(terrainDem?.streams_file ?? (terrainScene ? null : '/data/pamplona-hidrografia.geojson')), load(terrainDem?.buildings_file)])
+      .then(([streams, buildings]) => { if (!controller.signal.aborted) setScene3d({ streams, buildings }) })
+    return () => controller.abort()
+  }, [mode, terrainDem?.streams_file, terrainDem?.buildings_file, terrainScene])
 
   const toggles: [keyof Layers, string, boolean][] = [
     ['boundary', 'Límite municipal', !!boundary],
@@ -342,9 +364,16 @@ export default function MapPanel(props: Props) {
         </div>
       </div>
       {mode === '3d' && <div className="terrain-3d">
-        {terrainSurface || localSurface ? <TerrainView surface={terrainSurface ?? localSurface} />
+        {terrainScene || localSurface
+          ? <Suspense fallback={<p className="muted">Cargando el visor 3D…</p>}>
+            <TerrainView
+              scene={(terrainScene ?? localSurface)!}
+              overlays={{ flow, streams: scene3d.streams, basin, buildings: scene3d.buildings, outlet }}
+              caption={terrainDem?.description ?? (terrainScene ? 'DEM cargado por el usuario.' : 'Procesa un terreno en Territorio para ver la malla detallada y la red D8.')}
+            />
+          </Suspense>
           : <p className="muted">{meshError ? 'No se pudo cargar la malla de elevación.' : 'Cargando la malla de elevación…'}</p>}
-        {!terrainSurface && relief?.dem_citation && <p className="terrain-citation">{relief.dem_citation}</p>}
+        {relief?.dem_citation && terrainDem?.source !== 'cabecera' && <p className="terrain-citation">{relief.dem_citation}</p>}
       </div>}
       {exportError && <div className="notice notice-warning">{exportError}</div>}
       <div className="map-window" ref={mapWindow} hidden={mode !== '2d'}>

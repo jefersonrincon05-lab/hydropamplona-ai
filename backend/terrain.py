@@ -47,6 +47,9 @@ from shapely.ops import transform as transform_geometry, unary_union
 MAX_CELLS = 1_500_000
 MAX_FEATURES = 8_000
 MAX_CONTOUR_VERTICES = 60_000
+MAX_SCENE_SIDE = 320  # Vértices por lado de la malla 3D (≈ 100 000 vértices como máximo).
+MAX_NETWORK_SEGMENTS = 15_000
+MIN_NETWORK_AREA_KM2 = 0.01
 DIRECTIONS = (
     (0, 1, 1), (1, 1, 2), (1, 0, 4), (1, -1, 8),
     (0, -1, 16), (-1, -1, 32), (-1, 0, 64), (-1, 1, 128),
@@ -380,6 +383,77 @@ def _surface(terrain: Terrain) -> dict:
     }
 
 
+def _block_mean(elevation: np.ndarray, factor: int) -> np.ndarray:
+    """Promedia bloques de factor×factor celdas ignorando NoData (bloques vacíos quedan en NaN)."""
+    height, width = elevation.shape
+    rows, columns = -(-height // factor), -(-width // factor)
+    padded = np.full((rows * factor, columns * factor), np.nan)
+    padded[:height, :width] = elevation
+    blocks = padded.reshape(rows, factor, columns, factor)
+    valid = np.isfinite(blocks)
+    counts = valid.sum(axis=(1, 3))
+    sums = np.where(valid, blocks, 0).sum(axis=(1, 3))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(counts > 0, sums / counts, np.nan)
+
+
+def _scene(terrain: Terrain, to_geo: Transformer) -> dict:
+    """Malla de elevación para la vista 3D, en metros del CRS del DEM.
+
+    La malla promedia bloques de celdas hasta un máximo de MAX_SCENE_SIDE vértices
+    por lado. ``transform`` ubica el centro de cada vértice: x = a·(col+½) + b·(fila+½) + c,
+    y = d·(col+½) + e·(fila+½) + f. ``geo_to_grid`` es un ajuste afín por mínimos
+    cuadrados de longitud/latitud WGS84 a x/y, para situar capas vectoriales; su error
+    máximo en los vértices muestreados se informa en ``geo_fit_max_error_m``.
+    """
+    factor = max(1, math.ceil(max(terrain.elevation.shape) / MAX_SCENE_SIDE))
+    grid = _block_mean(terrain.elevation, factor)
+    transform = terrain.transform * Affine.scale(factor)
+    rows, columns = grid.shape
+    sample_rows, sample_columns = np.meshgrid(
+        np.linspace(0, rows - 1, min(rows, 25)), np.linspace(0, columns - 1, min(columns, 25)), indexing="ij",
+    )
+    x, y = _positions(transform, sample_columns.ravel(), sample_rows.ravel())
+    longitude, latitude = to_geo.transform(x, y)
+    design = np.column_stack((longitude, latitude, np.ones_like(longitude)))
+    coefficients_x, *_ = np.linalg.lstsq(design, x, rcond=None)
+    coefficients_y, *_ = np.linalg.lstsq(design, y, rcond=None)
+    error = np.hypot(design @ coefficients_x - x, design @ coefficients_y - y)
+    elevation = np.round(grid, 1).ravel()
+    # Red D8 a resolución completa: tramos celda→destino con área contribuyente sobre
+    # un umbral que limita el tamaño de la respuesta.
+    cell_km2 = abs(terrain.transform.determinant) / 1e6
+    area = terrain.accumulation.ravel() * cell_km2
+    downstream = terrain.downstream.ravel()
+    flowing = np.flatnonzero(downstream >= 0)
+    threshold = MIN_NETWORK_AREA_KM2
+    if flowing.size > MAX_NETWORK_SEGMENTS:
+        threshold = max(threshold, float(np.sort(area[flowing])[-MAX_NETWORK_SEGMENTS]))
+    channel = flowing[area[flowing] >= threshold]
+    width = terrain.elevation.shape[1]
+    row1, col1 = np.divmod(channel, width)
+    row2, col2 = np.divmod(downstream[channel], width)
+    x1, y1 = _positions(terrain.transform, col1, row1)
+    x2, y2 = _positions(terrain.transform, col2, row2)
+    return {
+        "network": {
+            "segments_m": np.round(np.column_stack((x1, y1, x2, y2)), 1).ravel().tolist(),
+            "area_km2": np.round(area[channel], 4).tolist(),
+            "threshold_km2": threshold,
+            "note": "Área contribuyente topográfica D8 sobre el DEM acondicionado; no es una inundación.",
+        },
+        "rows": rows,
+        "columns": columns,
+        "transform": [transform.a, transform.b, transform.c, transform.d, transform.e, transform.f],
+        "spacing_m": float(math.hypot(transform.a, transform.d)),
+        "crs": terrain.crs.to_string(),
+        "elevation_m": [float(value) if np.isfinite(value) else None for value in elevation],
+        "geo_to_grid": [*map(float, coefficients_x), *map(float, coefficients_y)],
+        "geo_fit_max_error_m": float(error.max()),
+        "aggregation": f"Promedio de bloques de {factor}×{factor} celdas del DEM original",
+    }
+
+
 def analyze_dem(contents: bytes, condition: bool = True, streams_wkb: bytes | None = None,
                 burn_depth_m: float = 0.0) -> dict:
     """Resume un DEM GeoTIFF y genera vectores y una malla de visualización."""
@@ -405,6 +479,7 @@ def analyze_dem(contents: bytes, condition: bool = True, streams_wkb: bytes | No
         "conditioning": terrain.conditioning,
         "contours": contours,
         "surface": _surface(terrain),
+        "scene": _scene(terrain, to_geo),
         "flow_paths": _flow_paths(terrain, to_geo),
     }
 
