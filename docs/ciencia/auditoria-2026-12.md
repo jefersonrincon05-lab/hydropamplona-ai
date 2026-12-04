@@ -22,6 +22,8 @@ Severidad: **alta** (resultado incorrecto o inutilizable en un caso de uso previ
 
 ### A-01 (alta). D8 opera sobre el DEM sin acondicionar
 
+> **Estado: corregido** en la rama `claude/nice-davinci-887wsr` (quema de cauces IGAC y relleno *priority-flood* + ε). Resultados y sensibilidad en [13](13-acondicionamiento-y-terreno-urbano.md). Quedan pendientes la resolución de mesetas sin ε (Barnes et al., 2014b) y el ajuste de la salida al cauce.
+
 `terrain._d8` asigna dirección solo si existe un vecino estrictamente más bajo y conserva las depresiones como salidas («sumideros sin salida»). Copernicus GLO-30 es un modelo de superficie con artefactos de vegetación, edificios, terraplenes y puentes, así que las depresiones espurias interrumpen la red de drenaje.
 
 Medición sobre `data/pamplona-dem.tif` reproyectado a EPSG:9377 (1261 × 975 celdas de 30,66 m):
@@ -40,7 +42,7 @@ Recomendación:
 4. Informar al usuario el número de celdas modificadas y el relleno máximo.
 5. Al implementarlo, la prueba `test_depresion_espuria_no_debe_truncar_la_cuenca` pasará a XPASS. Por ser estricta, fallará hasta que se retire su marca `xfail`.
 
-El algoritmo está en [04 §4.1](04-algoritmos-y-pseudocodigo.md). En Python puro tarda decenas de segundos sobre 1,2 millones de celdas. Conviene precalcular el DEM acondicionado del dominio por defecto al arrancar o en `data/`, o usar una biblioteca compilada como RichDEM, WhiteboxTools o pysheds, verificando su licencia.
+El algoritmo está en [04 §4.1](04-algoritmos-y-pseudocodigo.md). La estimación inicial de decenas de segundos en Python puro resultó pesimista: con listas de Python, `heapq` y la cola FIFO de depresiones tarda ≈ 2–4 s sobre 1,2 millones de celdas. Conviene precalcular el DEM acondicionado del dominio por defecto al arrancar o en `data/`, o usar una biblioteca compilada como RichDEM, WhiteboxTools o pysheds, verificando su licencia.
 
 ### A-02 (alta). Dependencia nativa ausente en el contenedor
 

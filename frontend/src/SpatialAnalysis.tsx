@@ -78,7 +78,7 @@ export function OutletPanel({ candidate, picking, togglePicking, result, error, 
           }}><ArrowDownToLine size={16} /> Cuenca GeoJSON</button>
         </div>
       </>}
-      <p className="muted">D8 emplea el descenso local de mayor pendiente. Las depresiones y zonas planas sin vecino más bajo interrumpen el flujo.</p>
+      <p className="muted">D8 emplea el descenso local de mayor pendiente sobre el terreno seleccionado en «Relieve y flujo superficial», acondicionado con relleno de depresiones (priority-flood + ε) y quema de cauces IGAC. La salida no se desplaza al cauce: haz clic sobre la trayectoria D8.</p>
     </div>
   </section>
 }

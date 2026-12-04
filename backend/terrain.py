@@ -1,13 +1,29 @@
 """Capas topográficas obtenidas de un DEM y exportaciones SIG.
 
 D8 sigue la máxima caída por distancia entre centros de celda de Jenson y
-Domingue (1988). Se conserva el relieve del DEM, con sumideros sin salida y
-mesetas sin dirección cuando no hay un vecino estrictamente descendente.
+Domingue (1988). Por defecto opera sobre un DEM acondicionado (hallazgo A-01):
+
+1. Quema opcional de cauces conocidos: se descuenta una profundidad fija a las
+   celdas atravesadas por las líneas de drenaje (Lindsay, 2016,
+   doi:10.1002/esp.3888).
+2. Relleno *priority-flood* con incremento ε (Barnes, Lehman y Mulla, 2014,
+   doi:10.1016/j.cageo.2013.04.024): cada celda queda con un vecino
+   estrictamente más bajo en el camino hacia el borde del DEM o hacia una celda
+   sin datos, así que no quedan depresiones interiores ni mesetas sin dirección.
+   ε es el siguiente número de coma flotante representable (``math.nextafter``),
+   de modo que la elevación se altera lo mínimo posible.
+
+La elevación, la pendiente y las curvas se calculan siempre con el DEM original;
+solo la dirección, la acumulación y la delimitación usan el DEM acondicionado.
+Con ``condition=False`` se reproduce el D8 sin acondicionar, con sumideros.
 https://doc.esri.com/en/arcgis-online/latest/analyze/how-flow-direction-works.html
 """
 
+import heapq
 import json
 import math
+from collections import deque
+from functools import lru_cache
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,14 +33,14 @@ import numpy as np
 from pyproj import CRS as Projection, Transformer
 from rasterio.crs import CRS
 from rasterio.errors import RasterioError
-from rasterio.features import shapes
+from rasterio.features import rasterize, shapes
 from rasterio.io import MemoryFile
 from rasterio.transform import Affine
 from rasterio.warp import Resampling, calculate_default_transform, reproject
-from scipy.ndimage import binary_dilation
+from scipy.ndimage import binary_dilation, binary_erosion
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import breadth_first_order
-from shapely import make_valid, orient_polygons
+from shapely import from_wkb, make_valid, orient_polygons
 from shapely.geometry import mapping, shape
 from shapely.ops import transform as transform_geometry, unary_union
 
@@ -40,6 +56,7 @@ LAYER_UNITS = {
     "slope": ("Pendiente local", "degree"),
     "direction": ("Dirección D8 (E=1, SE=2, S=4, SO=8, O=16, NO=32, N=64, NE=128)", "1"),
     "accumulation": ("Acumulación D8, incluye la celda local", "cells"),
+    "conditioned": ("Elevación acondicionada para D8 (quema de cauces y relleno con ε)", "m"),
 }
 
 
@@ -52,6 +69,8 @@ class Terrain:
     direction: np.ndarray
     accumulation: np.ndarray
     downstream: np.ndarray
+    conditioned: np.ndarray
+    conditioning: dict
 
 
 def _vertical_factor(unit: str | None) -> float:
@@ -162,10 +181,110 @@ def _slope(elevation: np.ndarray, transform: Affine) -> np.ndarray:
     return slope
 
 
-def _process(contents: bytes) -> Terrain:
+def _outlet_seeds(valid: np.ndarray) -> np.ndarray:
+    """Celdas válidas en el borde de la cuadrícula o vecinas (8) de una celda sin datos."""
+    interior = binary_erosion(np.pad(valid, 1, constant_values=False), structure=np.ones((3, 3), bool))
+    return valid & ~interior[1:-1, 1:-1]
+
+
+def priority_flood_epsilon(elevation: np.ndarray) -> np.ndarray:
+    """Relleno de depresiones *priority-flood* + ε (Barnes, Lehman y Mulla, 2014, alg. 3).
+
+    Devuelve una copia en float64 donde toda celda válida que no es semilla tiene un
+    vecino (8) estrictamente más bajo. Las semillas son las celdas del borde y las
+    vecinas de NoData; conservan su elevación. Las celdas de una depresión o de una
+    meseta se elevan a la cota de desborde más ε acumulado, recorridas en anchura
+    con una cola FIFO, lo que orienta las mesetas hacia el punto de desborde.
+    """
+    height, width = elevation.shape
+    valid = np.isfinite(elevation)
+    stride = width + 2
+    padded = np.full((height + 2, width + 2), np.nan)
+    padded[1:-1, 1:-1] = elevation
+    closed = ~np.isfinite(padded).ravel()
+    seeds = np.flatnonzero(np.pad(_outlet_seeds(valid), 1, constant_values=False))
+    closed[seeds] = True
+    values = padded.ravel().tolist()
+    is_closed = closed.tolist()
+    heap = list(zip(padded.ravel()[seeds].tolist(), seeds.tolist()))
+    heapq.heapify(heap)
+    pit = deque()
+    offsets = (-stride - 1, -stride, -stride + 1, -1, 1, stride - 1, stride, stride + 1)
+    push, pop, popleft, step, up = heapq.heappush, heapq.heappop, pit.popleft, math.nextafter, math.inf
+    while heap or pit:
+        level, cell = popleft() if pit else pop(heap)
+        for offset in offsets:
+            neighbor = cell + offset
+            if is_closed[neighbor]:
+                continue
+            is_closed[neighbor] = True
+            value = values[neighbor]
+            if value <= level:
+                value = step(level, up)
+                values[neighbor] = value
+                pit.append((value, neighbor))
+            else:
+                push(heap, (value, neighbor))
+    return np.asarray(values).reshape(height + 2, width + 2)[1:-1, 1:-1]
+
+
+def burn_streams(elevation: np.ndarray, transform: Affine, crs: CRS, streams_wkb: bytes | None,
+                 depth_m: float) -> tuple[np.ndarray, np.ndarray]:
+    """Descuenta ``depth_m`` en las celdas válidas que atraviesan los cauces (EPSG:4326)."""
+    mask = np.zeros(elevation.shape, dtype=bool)
+    if streams_wkb is None or depth_m <= 0:
+        return elevation, mask
+    to_grid = Transformer.from_crs(4326, crs, always_xy=True)
+    streams = transform_geometry(to_grid.transform, from_wkb(streams_wkb))
+    parts = list(getattr(streams, "geoms", [streams]))
+    lines = [part for part in parts if part.geom_type in ("LineString", "MultiLineString") and not part.is_empty]
+    areas = [part for part in parts if part.geom_type in ("Polygon", "MultiPolygon") and not part.is_empty]
+    # Las líneas marcan las celdas que cruzan; los cauces de doble línea (polígonos),
+    # a menudo más estrechos que la celda, marcan todas las celdas que tocan.
+    for geometries, all_touched in ((lines, False), (areas, True)):
+        if geometries:
+            mask |= rasterize(
+                geometries, out_shape=elevation.shape, transform=transform, fill=0, default_value=1,
+                dtype="uint8", all_touched=all_touched,
+            ).astype(bool)
+    mask &= np.isfinite(elevation)
+    return np.where(mask, elevation - depth_m, elevation), mask
+
+
+# Dos entradas bastan para los dos DEM integrados (municipio y cabecera) y limitan la
+# memoria en el plan gratuito de Render (512 MB).
+@lru_cache(maxsize=2)
+def _process(contents: bytes, condition: bool = True, streams_wkb: bytes | None = None,
+             burn_depth_m: float = 0.0) -> Terrain:
     elevation, transform, crs, units_assumed = _read_dem(contents)
-    direction, accumulation, downstream = _d8(elevation, transform)
-    return Terrain(elevation, transform, crs, units_assumed, direction, accumulation, downstream)
+    conditioning = {"method": "Sin acondicionar: D8 sobre el DEM original", "conditioned": False}
+    routed = elevation
+    if condition:
+        burned, stream_cells = burn_streams(elevation, transform, crs, streams_wkb, burn_depth_m)
+        routed = priority_flood_epsilon(burned)
+        raised = routed - burned
+        filled = np.isfinite(raised) & (raised > 0)
+        conditioning = {
+            "conditioned": True,
+            "method": (
+                "Quema de cauces y relleno priority-flood + ε" if stream_cells.any()
+                else "Relleno priority-flood + ε"
+            ),
+            "burned_cells": int(stream_cells.sum()),
+            "burn_depth_m": float(burn_depth_m) if stream_cells.any() else 0.0,
+            "filled_cells": int(filled.sum()),
+            "max_fill_m": float(raised[filled].max()) if filled.any() else 0.0,
+            "fill_volume_m3": float(raised[filled].sum() * abs(transform.determinant)),
+            "references": [
+                "Barnes, Lehman y Mulla (2014), doi:10.1016/j.cageo.2013.04.024",
+                *(["Lindsay (2016), doi:10.1002/esp.3888"] if stream_cells.any() else []),
+            ],
+        }
+    direction, accumulation, downstream = _d8(routed, transform)
+    for array in (elevation, routed, direction, accumulation, downstream):
+        array.flags.writeable = False
+    return Terrain(elevation, transform, crs, units_assumed, direction, accumulation, downstream,
+                   routed, conditioning)
 
 
 def _positions(transform: Affine, columns, rows):
@@ -261,9 +380,10 @@ def _surface(terrain: Terrain) -> dict:
     }
 
 
-def analyze_dem(contents: bytes) -> dict:
+def analyze_dem(contents: bytes, condition: bool = True, streams_wkb: bytes | None = None,
+                burn_depth_m: float = 0.0) -> dict:
     """Resume un DEM GeoTIFF y genera vectores y una malla de visualización."""
-    terrain = _process(contents)
+    terrain = _process(contents, condition, streams_wkb, burn_depth_m)
     slope = _slope(terrain.elevation, terrain.transform)
     area_km2 = abs(terrain.transform.determinant) / 1e6
     to_geo = Transformer.from_crs(terrain.crs, 4326, always_xy=True)
@@ -282,6 +402,7 @@ def analyze_dem(contents: bytes) -> dict:
         "vertical_units_assumed_m": terrain.vertical_units_assumed,
         "contour_interval_m": contour_interval,
         "contours_truncated": contours_truncated,
+        "conditioning": terrain.conditioning,
         "contours": contours,
         "surface": _surface(terrain),
         "flow_paths": _flow_paths(terrain, to_geo),
@@ -311,7 +432,8 @@ def _polygon_parts(geometry):
             yield from _polygon_parts(part)
 
 
-def delineate_catchment(contents: bytes, longitude: float, latitude: float) -> dict:
+def delineate_catchment(contents: bytes, longitude: float, latitude: float, condition: bool = True,
+                        streams_wkb: bytes | None = None, burn_depth_m: float = 0.0) -> dict:
     """Delimita las celdas D8 que drenan al punto de salida seleccionado.
 
     La búsqueda inversa parte de la celda que contiene el punto introducido.
@@ -321,7 +443,7 @@ def delineate_catchment(contents: bytes, longitude: float, latitude: float) -> d
     if not (math.isfinite(longitude) and math.isfinite(latitude)
             and -180 <= longitude <= 180 and -90 <= latitude <= 90):
         raise ValueError("El punto de salida requiere longitud y latitud WGS84 válidas.")
-    terrain = _process(contents)
+    terrain = _process(contents, condition, streams_wkb, burn_depth_m)
     to_grid = Transformer.from_crs(4326, terrain.crs, always_xy=True)
     to_geo = Transformer.from_crs(terrain.crs, 4326, always_xy=True)
     x, y = to_grid.transform(longitude, latitude)
@@ -371,25 +493,36 @@ def delineate_catchment(contents: bytes, longitude: float, latitude: float) -> d
         "touches_dem_edge": touches_dem_edge,
         "touches_nodata": touches_nodata,
         "method": "Trazado inverso sobre la dirección de flujo D8",
+        "conditioning": terrain.conditioning,
         "limitations": (
-            "La salida se ajusta al centro de la celda que contiene el punto. El trazado conserva "
-            "las depresiones, no resuelve zonas planas y solo usa celdas válidas dentro del DEM. "
-            "El área se calcula con la superficie proyectada de las celdas contribuyentes. "
-            "La cuenca podría estar incompleta si alcanza el borde del DEM o una celda sin datos."
+            "La salida se ajusta al centro de la celda que contiene el punto, sin desplazarla al "
+            "cauce más cercano. "
+            + ("El DEM se acondicionó (relleno de depresiones con ε y, si hay cauces, quema), así "
+               "que las depresiones y mesetas drenan hacia su punto de desborde; una depresión real "
+               "(cerrada) también se trata como drenante. " if terrain.conditioning["conditioned"]
+               else "El trazado conserva las depresiones del DEM y no resuelve zonas planas. ")
+            + "Solo usa celdas válidas dentro del DEM. El área se calcula con la superficie "
+            "proyectada de las celdas contribuyentes. La cuenca podría estar incompleta si alcanza "
+            "el borde del DEM o una celda sin datos."
         ),
     }
 
 
-def export_dem(contents: bytes, layer: str) -> bytes:
+def export_dem(contents: bytes, layer: str, condition: bool = True, streams_wkb: bytes | None = None,
+               burn_depth_m: float = 0.0) -> bytes:
     """Exporta una capa en GeoTIFF con CRS, unidades, escala y valor NoData."""
     if layer not in LAYER_UNITS:
-        raise ValueError("Selecciona una capa de elevación, pendiente, dirección o acumulación.")
-    elevation, transform, crs, _ = _read_dem(contents)
+        raise ValueError("Selecciona una capa de elevación, pendiente, dirección, acumulación o DEM acondicionado.")
     nodata = np.nan
-    if layer in ("direction", "accumulation"):
-        direction, accumulation, _ = _d8(elevation, transform)
-        band, nodata = (direction, 255) if layer == "direction" else (accumulation, 0)
+    if layer in ("direction", "accumulation", "conditioned"):
+        terrain = _process(contents, condition, streams_wkb, burn_depth_m)
+        elevation, transform, crs = terrain.elevation, terrain.transform, terrain.crs
+        if layer == "conditioned":
+            band = terrain.conditioned.astype(np.float32)
+        else:
+            band, nodata = (terrain.direction, 255) if layer == "direction" else (terrain.accumulation, 0)
     else:
+        elevation, transform, crs, _ = _read_dem(contents)
         band = (elevation if layer == "elevation" else _slope(elevation, transform)).astype(np.float32)
     description, unit = LAYER_UNITS[layer]
     with MemoryFile() as memory:

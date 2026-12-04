@@ -239,59 +239,130 @@ def learning_api():
     return learning_result()
 
 
-def default_dem():
-    path = DATA / "pamplona-dem.tif"
+# DEM integrados. El de municipio es un DSM de 30 m; el de la cabecera, un DTM de
+# 4 m derivado de las curvas IGAC 1:1000 (docs/ciencia/12-evaluacion-datos-locales.md).
+# La profundidad de quema se eligió con el análisis de sensibilidad de ese documento.
+BUNDLED_DEMS = {
+    "municipio": {
+        "dem": "pamplona-dem.tif",
+        "streams": "pamplona-hidrografia.geojson",
+        "burn_depth_m": 5.0,
+        "description": "Copernicus GLO-30, DSM de ~30 m, alturas EGM2008",
+        "streams_description": "Drenaje sencillo IGAC 1:25 000",
+    },
+    "cabecera": {
+        "dem": "pamplona-dtm-cabecera-4m.tif",
+        "streams": "pamplona-drenaje-cabecera.geojson",
+        "burn_depth_m": 2.0,
+        "description": (
+            "DTM de 4 m por TIN de curvas IGAC 1:1000 (cabecera). Datum vertical no declarado "
+            "por la fuente [verificar]; no se mezcla con el DSM del municipio."
+        ),
+        "streams_description": "Drenaje sencillo y doble IGAC 1:1000",
+    },
+}
+DemSource = Literal["municipio", "cabecera"]
+
+
+def default_dem(source: str = "municipio"):
+    path = DATA / BUNDLED_DEMS[source]["dem"]
     if not path.exists():
         raise HTTPException(404, "El DEM integrado no está disponible. Carga un GeoTIFF.")
     return path
 
 
-@lru_cache(maxsize=1)
-def default_analysis(contents):
+@lru_cache(maxsize=2)
+def bundled_streams(source: str) -> bytes | None:
+    from shapely import to_wkb
+    from shapely.geometry import shape
+    from shapely.ops import unary_union
+
+    path = DATA / BUNDLED_DEMS[source]["streams"]
+    if not path.exists():
+        return None
+    features = json.loads(path.read_text(encoding="utf-8"))["features"]
+    return to_wkb(unary_union([shape(feature["geometry"]) for feature in features]))
+
+
+def routing_options(source: str | None, condition: bool) -> dict:
+    """Opciones de acondicionamiento: quema de cauces solo en los DEM integrados."""
+    if source is None or not condition:
+        return {"condition": condition}
+    return {
+        "condition": True,
+        "streams_wkb": bundled_streams(source),
+        "burn_depth_m": BUNDLED_DEMS[source]["burn_depth_m"],
+    }
+
+
+def dem_metadata(source: str | None) -> dict:
+    if source is None:
+        return {"source": "archivo", "description": "DEM cargado por el usuario, sin quema de cauces"}
+    entry = BUNDLED_DEMS[source]
+    return {"source": source, "description": entry["description"],
+            "streams": entry["streams_description"], "burn_depth_m": entry["burn_depth_m"]}
+
+
+@lru_cache(maxsize=4)
+def default_analysis(source: str, condition: bool):
     from .terrain import analyze_dem
-    return analyze_dem(contents)
+    result = analyze_dem(default_dem(source).read_bytes(), **routing_options(source, condition))
+    return {**result, "dem": dem_metadata(source)}
 
 
 @app.get("/api/terrain")
-def get_terrain():
-    contents = default_dem().read_bytes()
-    return default_analysis(contents)
+def get_terrain(
+    fuente: DemSource = Query(default="municipio"),
+    acondicionar: bool = Query(default=True),
+):
+    return default_analysis(fuente, acondicionar)
 
 
 @app.post("/api/terrain")
-def custom_terrain(file: UploadFile = File()):
+def custom_terrain(file: UploadFile = File(), acondicionar: bool = Query(default=True)):
     from .terrain import analyze_dem
-    return analyze_dem(read_upload(file, 32 * 1024**2))
+    result = analyze_dem(read_upload(file, 32 * 1024**2), condition=acondicionar)
+    return {**result, "dem": dem_metadata(None)}
 
 
 @app.post("/api/terrain/catchment")
 def terrain_catchment(
     longitude: float = Query(ge=-180, le=180),
     latitude: float = Query(ge=-90, le=90),
+    fuente: DemSource = Query(default="municipio"),
+    acondicionar: bool = Query(default=True),
     file: UploadFile | None = File(default=None),
 ):
     from .terrain import delineate_catchment
 
-    contents = default_dem().read_bytes() if file is None else read_upload(file, 32 * 1024**2)
-    return delineate_catchment(contents, longitude, latitude)
+    if file is None:
+        contents, options = default_dem(fuente).read_bytes(), routing_options(fuente, acondicionar)
+    else:
+        contents, options = read_upload(file, 32 * 1024**2), routing_options(None, acondicionar)
+    result = delineate_catchment(contents, longitude, latitude, **options)
+    return {**result, "dem": dem_metadata(fuente if file is None else None)}
 
 
-def terrain_file(contents, layer):
+def terrain_file(contents, layer, options):
     from .terrain import export_dem
-    return attachment(export_dem(contents, layer), "image/tiff", "tif")
+    return attachment(export_dem(contents, layer, **options), "image/tiff", "tif")
 
 
-TerrainLayer = Literal["slope", "direction", "accumulation", "elevation"]
+TerrainLayer = Literal["slope", "direction", "accumulation", "elevation", "conditioned"]
 
 
 @app.get("/api/terrain/{layer}")
-def get_terrain_export(layer: TerrainLayer):
-    return terrain_file(default_dem().read_bytes(), layer)
+def get_terrain_export(
+    layer: TerrainLayer,
+    fuente: DemSource = Query(default="municipio"),
+    acondicionar: bool = Query(default=True),
+):
+    return terrain_file(default_dem(fuente).read_bytes(), layer, routing_options(fuente, acondicionar))
 
 
 @app.post("/api/terrain/{layer}")
-def post_terrain_export(layer: TerrainLayer, file: UploadFile = File()):
-    return terrain_file(read_upload(file, 32 * 1024**2), layer)
+def post_terrain_export(layer: TerrainLayer, file: UploadFile = File(), acondicionar: bool = Query(default=True)):
+    return terrain_file(read_upload(file, 32 * 1024**2), layer, routing_options(None, acondicionar))
 
 
 PUBLIC_DATA = {
@@ -300,6 +371,7 @@ PUBLIC_DATA = {
     "pamplona-metadatos.json", "pamplona-malla.json", "pamplona-curvas.geojson",
     "pamplona-pendientes.png", "pamplona-estaciones.geojson",
     "pamplona-hidrografia.geojson", "pamplona-subzonas.geojson",
+    "pamplona-dtm-cabecera-2m.tif", "pamplona-dtm-cabecera-4m.tif", "pamplona-drenaje-cabecera.geojson",
 }
 
 

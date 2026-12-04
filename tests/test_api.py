@@ -129,3 +129,31 @@ def test_catchment_from_bundled_dem_matches_d8_accumulation():
     })
     assert mapped.status_code == 200, mapped.text
     assert mapped.json()["spatial_model"] == "thiessen"
+
+
+def test_bundled_terrains_are_conditioned_and_documented():
+    municipio = client.get("/api/terrain").json()
+    raw = client.get("/api/terrain", params={"acondicionar": False}).json()
+    assert municipio["conditioning"]["conditioned"] is True
+    assert municipio["conditioning"]["burned_cells"] > 0
+    assert municipio["dem"]["source"] == "municipio"
+    assert raw["conditioning"]["conditioned"] is False
+    # Hallazgo A-01: sin acondicionar, las depresiones del DSM truncan la red.
+    assert municipio["largest_contributing_area_km2"] > 10 * raw["largest_contributing_area_km2"]
+    assert municipio["outlet_cells"] < raw["outlet_cells"]
+
+    cabecera = client.get("/api/terrain", params={"fuente": "cabecera"}).json()
+    assert cabecera["dem"]["source"] == "cabecera"
+    assert cabecera["resolution_m"] == [4, 4]
+    assert cabecera["crs"] == "EPSG:9377"
+    flow = cabecera["flow_paths"]["features"][0]
+    longitude, latitude = flow["geometry"]["coordinates"][0]
+    result = client.post("/api/terrain/catchment", params={
+        "longitude": longitude, "latitude": latitude, "fuente": "cabecera",
+    }).json()
+    assert result["cells"] == flow["properties"]["upstream_cells"]
+    assert result["conditioning"]["burn_depth_m"] == 2.0
+
+    exported = client.get("/api/terrain/conditioned", params={"fuente": "cabecera"})
+    assert exported.status_code == 200 and exported.content[:2] in (b"II", b"MM")
+    assert client.get("/data/pamplona-drenaje-cabecera.geojson").status_code == 200

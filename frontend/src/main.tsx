@@ -12,7 +12,7 @@ import {
   Comparison, Learning, Methodology, normalizeBasin, Notice, Precipitation, Reports, scenarioInput, scenarios, Simulation, Terrain,
 } from './panels'
 import type { ScenarioResult } from './panels'
-import type { Basin, Geography, Method, RainData, RainResult, Relief, Runoff, RunoffInput, TerrainResult } from './types'
+import type { Basin, Geography, Method, RainData, RainResult, Relief, Runoff, RunoffInput, TerrainResult, TerrainSource } from './types'
 import './styles.css'
 
 const defaultInput: RunoffInput = {
@@ -86,6 +86,7 @@ function App() {
   const [overlay, setOverlay] = useState<'thiessen' | 'isohyets' | undefined>()
   const [terrain, setTerrain] = useState<TerrainResult | null>(null)
   const [terrainFile, setTerrainFile] = useState<File | null>(null)
+  const [terrainSource, setTerrainSource] = useState<TerrainSource>('municipio')
   const [terrainBusy, setTerrainBusy] = useState(false)
   const [terrainError, setTerrainError] = useState('')
   const [contours, setContours] = useState(false)
@@ -218,14 +219,16 @@ function App() {
     } catch (error) { setRainError((error as Error).message) }
   }
 
-  async function loadTerrain(file?: File) {
+  async function loadTerrain(file?: File, source: TerrainSource = terrainSource) {
     setTerrainBusy(true)
     setTerrainError('')
     const body = file ? new FormData() : undefined
     if (body && file) body.set('file', file)
     try {
-      setTerrain(await api<TerrainResult>('/api/terrain', body))
+      setTerrain(await api<TerrainResult>(file ? '/api/terrain' : `/api/terrain?fuente=${source}`, body))
       setTerrainFile(file ?? null)
+      setTerrainSource(source)
+      setCatchment(null)
     } catch (error) { setTerrainError((error as Error).message) }
     finally { setTerrainBusy(false) }
   }
@@ -235,7 +238,7 @@ function App() {
     setCatchmentBusy(true)
     setCatchmentError('')
     const parameters = new URLSearchParams({
-      longitude: String(coordinate.longitude), latitude: String(coordinate.latitude),
+      longitude: String(coordinate.longitude), latitude: String(coordinate.latitude), fuente: terrainSource,
     })
     const body = new FormData()
     if (terrainFile) body.set('file', terrainFile)
@@ -271,7 +274,7 @@ function App() {
     overlay={overlay} dense={page === 'panel'} catalog={catalog} hydrography={hydrography} subzones={subzones} contours={terrainFile && contours ? terrain?.contours as Geography : officialContours} showContours={contours} terrainSurface={terrain?.surface as TerrainSurface | undefined}
     onOutletPick={page === 'territorio' && pickingOutlet ? pickOutlet : undefined}
     outlet={(page === 'territorio' ? outletCandidate : null) ?? catchment?.outlet}
-    basinLabel={catchment ? 'Cuenca delimitada · D8' : undefined}
+    basinLabel={catchment ? `Cuenca delimitada · D8 · ${terrainFile ? 'DEM cargado' : terrainSource === 'cabecera' ? 'DTM cabecera 4 m' : 'DSM municipio 30 m'}` : undefined}
     runoffDifference={page === 'escenarios' ? runoffMap?.map : undefined} runoffMethod={method}
   />
   const kpis = [
@@ -342,7 +345,7 @@ function App() {
               go('escorrentia')
             }} />
           {map}
-          <Terrain terrain={terrain} file={terrainFile} busy={terrainBusy || catchmentBusy} error={terrainError} onFile={(file) => void loadTerrain(file)} onLoad={() => void loadTerrain()} contours={contours} setContours={setContours} />
+          <Terrain terrain={terrain} file={terrainFile} busy={terrainBusy || catchmentBusy} error={terrainError} onFile={(file) => void loadTerrain(file)} onLoad={(source) => void loadTerrain(undefined, source)} source={terrainSource} contours={contours} setContours={setContours} />
         </div>}
         {page === 'precipitacion' && <div className="module-stack">
           <Precipitation rain={rain} data={rainData} source={rainSource} busy={rainBusy} error={rainError}

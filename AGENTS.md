@@ -29,7 +29,7 @@ Stack: FastAPI (Python 3.12, NumPy, SciPy, Shapely, PyProj, Rasterio), React + T
    - Aproximación inercial con Fr > 1.
 4. **Topografía ≠ hidráulica.** La acumulación de flujo (D8, D∞, MFD) es un área contribuyente, no una inundación. La lámina de escorrentía no es una profundidad. Ninguna capa de profundidad, velocidad o extensión de inundación se publica sin un motor que resuelva masa y cantidad de movimiento, un terreno de resolución adecuada, el balance de masa y una etiqueta de calibración.
 5. **Conservación de masa.** Todo modelo distribuido reporta lluvia, pérdidas, salida, almacenamiento y residuo relativo. Un residuo fuera de tolerancia se trata como error.
-6. **DEM.** Copernicus GLO-30 es un modelo de **superficie** (DSM) de ~30 m. Sirve para cuencas y tendencias, no para calles, bordillos, canales ni alcantarillado. D8 y la delimitación requieren un DEM acondicionado (hallazgo A-01).
+6. **DEM.** Copernicus GLO-30 es un modelo de **superficie** (DSM) de ~30 m. Sirve para cuencas y tendencias, no para calles, bordillos, canales ni alcantarillado. D8 y la delimitación usan siempre el DEM acondicionado (`backend/terrain.py`); no lo desactives por defecto. El DTM de la cabecera (IGAC 1:1000) tiene un datum vertical no declarado: **no lo mezcles con Copernicus** hasta resolverlo, y recuerda que solo cubre el casco urbano.
 7. **IA subordinada a la física.** Los modelos entrenados con datos sintéticos se rotulan «aproximación del modelo físico, no validada con observaciones». Las métricas de emulación (MAE, RMSE, R²) no se presentan como capacidad predictiva. La calibración y validación con datos reales usan eventos independientes.
 8. **Motores existentes primero.** Antes de escribir un solucionador hidráulico propio, evalúa Landlab, SWMM, HEC-HMS, HEC-RAS 2D o Iber (`docs/ciencia/06-viabilidad-simulacion-urbana.md`). Un solucionador propio debe pasar la batería de `docs/ciencia/08-casos-de-prueba.md` §8.4.
 9. **Pruebas independientes.** Cada cambio numérico incluye un caso con el valor esperado calculado a mano o con una implementación de referencia separada, además de los casos límite y los invariantes. Registra el caso en `docs/ciencia/08-casos-de-prueba.md`. No desactives ni marques como `skip` una prueba para obtener verde. Las `xfail` estrictas documentan defectos conocidos y se retiran cuando el defecto se corrige.
@@ -43,7 +43,7 @@ Ver `docs/ciencia/auditoria-2026-12.md`. Prioridad:
 
 | ID | Hallazgo |
 | --- | --- |
-| A-01 | Acondicionar el DEM antes de D8 |
+| A-01 | ~~Acondicionar el DEM antes de D8~~ Corregido; pendiente resolver mesetas sin ε (ver `docs/ciencia/13-…`) |
 | A-03 | Escorrentía SCS-CN por subáreas en lugar de CN ponderado |
 | A-04 | Hidrograma por convolución en lugar del pico de un solo bloque |
 | A-05 | Módulos de Tc e IDF con origen documentado |

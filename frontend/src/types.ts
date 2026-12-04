@@ -59,8 +59,23 @@ export interface RainData {
   scenario?: Partial<RunoffInput>
 }
 
+export type TerrainSource = 'municipio' | 'cabecera'
+
+export interface TerrainConditioning {
+  conditioned: boolean
+  method: string
+  burned_cells?: number
+  burn_depth_m?: number
+  filled_cells?: number
+  max_fill_m?: number
+  fill_volume_m3?: number
+  references?: string[]
+}
+
 export interface TerrainResult {
   flow_paths?: Geography
+  conditioning?: TerrainConditioning
+  dem?: { source: string; description: string; streams?: string; burn_depth_m?: number }
   [key: string]: unknown
 }
 

@@ -40,7 +40,7 @@ Capa IA (transversal)
 | Módulo | Responsabilidad | Estado |
 | --- | --- | --- |
 | `science.py` | Precipitación areal, racional, SCS-CN | Existe |
-| `terrain.py` | DEM, D8, pendientes, delimitación | Existe. Añadir acondicionamiento (A-01) y MFD |
+| `terrain.py` | DEM, D8, pendientes, delimitación | Existe, con acondicionamiento (A-01 corregido) y dos terrenos integrados. Falta MFD y resolución de mesetas |
 | `scenario.py` | Comparación espacial de láminas | Existe |
 | `tc.py` | Tiempo de concentración, varios métodos con rangos | Nuevo |
 | `idf.py` | Curvas IDF (ajuste, ecuación, origen) e hietogramas | Nuevo |

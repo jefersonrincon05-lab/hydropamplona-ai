@@ -15,7 +15,7 @@ from rasterio.transform import from_origin
 from shapely.geometry import box, mapping
 
 from backend.science import precipitation, runoff
-from backend.terrain import analyze_dem, delineate_catchment
+from backend.terrain import analyze_dem, delineate_catchment, priority_flood_epsilon
 
 
 # --- Fórmulas de referencia, escritas de forma independiente -----------------
@@ -243,10 +243,6 @@ def test_valle_en_v_conserva_todas_las_celdas_en_la_salida():
     assert result["area_km2"] == pytest.approx(result["cells"] * CELL_M ** 2 / 1e6)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Hallazgo A-01: D8 opera sobre el DEM sin acondicionar; una depresión trunca la cuenca.",
-)
 def test_depresion_espuria_no_debe_truncar_la_cuenca():
     # Plano que cae hacia el este con una depresión de 5 m en (2, 4). Con un DEM
     # acondicionado (Barnes et al., 2014) la fila 2 completa drena a (2, 9).
@@ -255,3 +251,129 @@ def test_depresion_espuria_no_debe_truncar_la_cuenca():
     lon, lat = cell_lonlat(2, 9)
     result = delineate_catchment(geotiff(plane), lon, lat)
     assert result["cells"] >= 10
+
+
+# --- Acondicionamiento del DEM (A-01) -----------------------------------------
+
+def planchon_darboux_reference(z):
+    """Relleno de depresiones de Planchon y Darboux (2001) sin ε, por iteración simple.
+
+    W = +∞ en el interior y W = Z en las celdas de salida (borde o vecinas de NoData);
+    se repite W ← max(Z, min W de los 8 vecinos) hasta que no cambia. Es un algoritmo
+    distinto del priority-flood y sirve como referencia independiente del nivel de relleno.
+    """
+    h, w = z.shape
+    valid = np.isfinite(z)
+    outlet = np.zeros_like(valid)
+    for r in range(h):
+        for c in range(w):
+            if not valid[r, c]:
+                continue
+            for dr in (-1, 0, 1):
+                for dc in (-1, 0, 1):
+                    rr, cc = r + dr, c + dc
+                    if not (0 <= rr < h and 0 <= cc < w) or not valid[rr, cc]:
+                        outlet[r, c] = True
+    filled = np.where(outlet, z, np.inf)
+    filled[~valid] = np.nan
+    changed = True
+    while changed:
+        changed = False
+        for r in range(h):
+            for c in range(w):
+                if not valid[r, c] or outlet[r, c]:
+                    continue
+                lowest = min(
+                    filled[r + dr, c + dc]
+                    for dr in (-1, 0, 1) for dc in (-1, 0, 1)
+                    if (dr or dc) and valid[r + dr, c + dc]
+                )
+                value = max(z[r, c], lowest)
+                if value < filled[r, c]:
+                    filled[r, c] = value
+                    changed = True
+    return filled, outlet
+
+
+def test_relleno_cuenco_calculado_a_mano():
+    # Cuenco 5×5: anillo exterior a 10 m salvo un desborde a 7 m en (0, 2); interior a
+    # 5 m con un fondo de 2 m en (2, 2). El relleno lleva las 9 celdas interiores a la
+    # cota de desborde (7 m) más incrementos ε microscópicos; el anillo no cambia.
+    z = np.full((5, 5), 10.0)
+    z[1:4, 1:4] = 5.0
+    z[2, 2] = 2.0
+    z[0, 2] = 7.0
+    filled = priority_flood_epsilon(z)
+    interior = filled[1:4, 1:4]
+    assert np.all(interior > 7.0) and np.all(interior < 7.0 + 1e-9)
+    np.testing.assert_array_equal(filled[0], z[0])
+    np.testing.assert_array_equal(filled[-1], z[-1])
+    # Volumen de relleno: 8 celdas × 2 m + 1 celda × 5 m = 21 m de lámina por celda.
+    assert float(np.sum(filled - z)) == pytest.approx(21.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_relleno_coincide_con_referencia_independiente(seed):
+    rng = np.random.default_rng(seed)
+    z = rng.uniform(0, 20, size=(9, 11))
+    z[rng.random(z.shape) < 0.08] = np.nan
+    expected, outlet = planchon_darboux_reference(z)
+    filled = priority_flood_epsilon(z)
+    valid = np.isfinite(z)
+    np.testing.assert_allclose(filled[valid], expected[valid], atol=1e-9)
+    np.testing.assert_array_equal(filled[outlet], z[outlet])
+    # Invariante: toda celda interior tiene un vecino (8) estrictamente más bajo.
+    for r, c in zip(*np.nonzero(valid & ~outlet)):
+        neighbors = filled[r - 1:r + 2, c - 1:c + 2]
+        assert np.nanmin(neighbors) < filled[r, c]
+
+
+def test_meseta_drena_hacia_su_unica_salida():
+    # Meseta de 7×7 a 50 m rodeada de un borde a 60 m con una sola salida a 40 m en
+    # (3, 0). Sin acondicionar, las celdas planas que no tocan la salida no tienen
+    # dirección. Acondicionado, la meseta drena a la salida y el borde a 60 m drena
+    # hacia la meseta (es más alto), así que llegan las 7×7 = 49 celdas.
+    z = np.full((7, 7), 60.0)
+    z[1:6, 1:6] = 50.0
+    z[3, 0] = 40.0
+    lon, lat = cell_lonlat(3, 0)
+    raw = delineate_catchment(geotiff(z), lon, lat, condition=False)
+    conditioned = delineate_catchment(geotiff(z), lon, lat)
+    assert raw["cells"] < 25
+    assert conditioned["cells"] == 49
+
+
+def test_acumulacion_conserva_celdas_y_no_deja_sumideros_interiores():
+    rng = np.random.default_rng(7)
+    z = rng.uniform(0, 30, size=(15, 13))
+    z[4:6, 6:9] = np.nan
+    summary = analyze_dem(geotiff(z))
+    raw = analyze_dem(geotiff(z), condition=False)
+    valid = int(np.isfinite(z).sum())
+    # Con 30 m de celda, el área máxima no puede superar el total de celdas válidas.
+    assert summary["largest_contributing_area_km2"] <= valid * CELL_M ** 2 / 1e6 + 1e-12
+    # Tras el relleno solo quedan salidas en el borde o junto a NoData.
+    edge_or_nodata = 2 * 15 + 2 * 11 + 12  # borde (52) + anillo de 12 celdas alrededor del hueco 2×3
+    assert summary["outlet_cells"] <= edge_or_nodata
+    assert raw["outlet_cells"] > summary["outlet_cells"] or raw["outlet_cells"] == summary["outlet_cells"]
+    assert summary["conditioning"]["conditioned"] is True
+    assert raw["conditioning"]["conditioned"] is False
+
+
+def test_quema_de_cauce_desvia_la_red_hacia_la_linea():
+    # Plano inclinado hacia el sur (filas crecientes); sin cauces cada columna drena por
+    # separado. Quemar 5 m una línea en diagonal hasta (9, 9) desvía hacia ella el flujo
+    # de las celdas que cruza, y la cuenca en su extremo crece.
+    from shapely import to_wkb
+    from shapely.geometry import LineString
+
+    z = np.tile((100.0 - np.arange(10))[:, None], (1, 10))
+    points = [cell_lonlat(r, c) for r, c in ((0, 0), (9, 9))]
+    stream = to_wkb(LineString(points))
+    lon, lat = cell_lonlat(9, 9)
+    plain = delineate_catchment(geotiff(z), lon, lat)
+    burned = delineate_catchment(geotiff(z), lon, lat, streams_wkb=stream, burn_depth_m=5.0)
+    assert plain["cells"] == 10  # la columna 9 completa
+    assert burned["cells"] > plain["cells"]
+    assert burned["conditioning"]["burned_cells"] >= 10
+    assert burned["conditioning"]["burn_depth_m"] == 5.0

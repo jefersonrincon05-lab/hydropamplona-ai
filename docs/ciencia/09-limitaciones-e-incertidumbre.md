@@ -13,7 +13,7 @@
 | **Cambio en el tiempo** | Urbanización; cambio de cobertura desde 2021; variabilidad climática (ENSO) | Escenarios desactualizados | Fecha de cada capa |
 
 ## 9.2 Limitaciones específicas actuales
-1. La delimitación D8 sin acondicionar trunca las cuencas reales (A-01).
+1. ~~La delimitación D8 sin acondicionar trunca las cuencas reales (A-01).~~ Corregido con relleno y quema de cauces ([13](13-acondicionamiento-y-terreno-urbano.md)). La profundidad de quema es un parámetro de método, y las mesetas rellenas con ε generan tramos rectos artificiales.
 2. Los parámetros precargados (C = 0,45; CN = 75; fracciones del 20 % y 30 %) son didácticos, no locales.
 3. El área de 0,6 km² del escenario ilustrativo no corresponde a una cuenca delimitada.
 4. Los modelos de IA aprenden la fórmula SCS-CN sintética: miden emulación, no predicción.

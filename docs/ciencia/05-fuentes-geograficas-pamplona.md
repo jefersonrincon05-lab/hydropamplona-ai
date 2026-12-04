@@ -19,7 +19,7 @@ Calculados el 4 de diciembre de 2026 con `data/` (procedencia en [`docs/fuentes.
 | Subzona 1601 Río Pamplonita (zona Catatumbo) | 124,4 km² del municipio; contiene toda la cabecera | IDEAM, zonificación hidrográfica |
 | Subzona 1602 Río Zulia (zona Catatumbo) | 113,6 km² del municipio | IDEAM |
 | Subzona 3701 Río Chitagá (zona Arauca, vertiente del Orinoco) | 60,2 km² del municipio | IDEAM |
-| Depresiones interiores del DEM en el dominio | 1578 celdas | Ver A-01 |
+| Depresiones interiores del DEM en el dominio | 1578 celdas sin acondicionar; 0 tras el relleno | Ver A-01 y [13](13-acondicionamiento-y-terreno-urbano.md) |
 
 El municipio reparte sus aguas entre las vertientes del Catatumbo (Pamplonita y Zulia) y del Orinoco (Chitagá). La cabecera drena por completo a la subzona del río Pamplonita, así que **el dominio hidrológico de la ciudad es la cuenca alta del Pamplonita, no el polígono municipal**.
 
@@ -94,7 +94,7 @@ Esta investigación no encontró un inventario técnico consolidado de eventos p
 
 ## 5.3 Vacíos críticos
 
-> Actualización: la cartografía IGAC 1:1000 (curvas cada 1 m) y la geodatabase del PBOT 2015 cubren en parte los vacíos 1 y 2. Ver [12](12-evaluacion-datos-locales.md).
+> Actualización: la cartografía IGAC 1:1000 (curvas cada 1 m) y la geodatabase del PBOT 2015 cubren en parte los vacíos 1 y 2. Ver [12](12-evaluacion-datos-locales.md). El vacío 2 queda cubierto para la cabecera con `data/pamplona-dtm-cabecera-2m.tif` ([13](13-acondicionamiento-y-terreno-urbano.md)), con el datum vertical por confirmar.
 
 1. Catastro del alcantarillado pluvial y de los sumideros.
 2. Un modelo de terreno urbano de alta resolución (DTM ≤ 2 m).

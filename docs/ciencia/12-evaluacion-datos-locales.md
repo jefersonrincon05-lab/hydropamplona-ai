@@ -1,6 +1,6 @@
 # 12. Evaluación de los datos locales aportados (diciembre de 2026)
 
-El usuario aportó tres paquetes. Se extrajeron fuera del repositorio y se inventariaron con GDAL/Fiona. Ninguno se ha incorporado a `data/` todavía (ver §12.5).
+El usuario aportó tres paquetes. Se extrajeron fuera del repositorio y se inventariaron con GDAL/Fiona. En `data/` solo se incorporaron productos derivados de la cartografía IGAC 1:1000 (DTM y drenaje de la cabecera, ver [13](13-acondicionamiento-y-terreno-urbano.md)). Del PBOT 2015 y de las capas prediales no se publicó nada (ver §12.5).
 
 | Paquete | Formato | Contenido | Sistema de referencia |
 | --- | --- | --- | --- |

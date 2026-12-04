@@ -4,6 +4,8 @@ Cada prompt asume que el agente leyó [`AGENTS.md`](../../AGENTS.md). Se copian 
 
 ## 10.1 Antigravity — Acondicionamiento del DEM (hallazgo A-01)
 
+> Implementado en `backend/terrain.py` ([13](13-acondicionamiento-y-terreno-urbano.md)). El prompt se conserva como referencia para la siguiente mejora: resolver las mesetas con Barnes et al. (2014b).
+
 ```
 Contexto: HydroPamplona AI. Lee AGENTS.md y docs/ciencia/auditoria-2026-12.md (A-01) y
 docs/ciencia/04-algoritmos-y-pseudocodigo.md §4.1.

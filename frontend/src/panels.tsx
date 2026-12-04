@@ -4,7 +4,7 @@ import {
   FileUp, FlaskConical, Info, Layers3, Mountain, Settings2, Waves,
 } from 'lucide-react'
 import { api, download, format, saveLocal } from './api'
-import type { Basin, Geography, Method, RainData, RainResult, Runoff, RunoffInput, TerrainResult } from './types'
+import type { Basin, Geography, Method, RainData, RainResult, Runoff, RunoffInput, TerrainResult, TerrainSource } from './types'
 
 export function FileInput({ accept, label, disabled, onFile }: {
   accept: string; label: string; disabled?: boolean; onFile: (file: File) => void
@@ -301,39 +301,56 @@ export function Methodology({ result }: { result: Runoff | null }) {
   </section>
 }
 
-export function Terrain({ terrain, file, busy, error, onFile, onLoad, contours, setContours }: {
-  terrain: TerrainResult | null; file: File | null; busy: boolean; error: string; onFile: (file: File) => void; onLoad: () => void; contours: boolean; setContours: (value: boolean) => void
+export function Terrain({ terrain, file, busy, error, onFile, onLoad, source, contours, setContours }: {
+  terrain: TerrainResult | null; file: File | null; busy: boolean; error: string; onFile: (file: File) => void
+  onLoad: (source: TerrainSource) => void; source: TerrainSource; contours: boolean; setContours: (value: boolean) => void
 }) {
   const [exportError, setExportError] = useState('')
+  const [choice, setChoice] = useState<TerrainSource>(source)
   async function exportRaster(layer: string) {
     setExportError('')
     const body = file ? new FormData() : undefined
     if (body && file) body.set('file', file)
-    try { await download(`/api/terrain/${layer}`, `hydropamplona-${layer}.tif`, body) }
+    const path = file ? `/api/terrain/${layer}` : `/api/terrain/${layer}?fuente=${source}`
+    try { await download(path, `hydropamplona-${file ? 'dem' : source}-${layer}.tif`, body) }
     catch (error) { setExportError((error as Error).message) }
   }
+  const conditioning = terrain?.conditioning
   const summary = terrain ? [
     ['Elevación mínima (m)', terrain.min_elevation_m], ['Elevación máxima (m)', terrain.max_elevation_m],
     ['Pendiente media (°)', terrain.mean_slope_deg], ['Celdas válidas', terrain.valid_cells],
-    ['Área contribuyente máxima (km²)', terrain.largest_contributing_area_km2], ['Celdas sin salida D8', terrain.outlet_cells],
+    ['Área contribuyente máxima (km²)', terrain.largest_contributing_area_km2], ['Celdas de salida D8 (borde o sin datos)', terrain.outlet_cells],
+    ...(conditioning?.conditioned ? [
+      ['Acondicionamiento', conditioning.method],
+      ['Celdas quemadas / profundidad (m)', `${conditioning.burned_cells ?? 0} / ${conditioning.burn_depth_m ?? 0}`],
+      ['Celdas rellenadas / relleno máximo (m)', `${conditioning.filled_cells ?? 0} / ${(conditioning.max_fill_m ?? 0).toFixed(1)}`],
+    ] : [['Acondicionamiento', 'Ninguno: D8 sobre el DEM original']]),
   ].map(([indicador, valor]) => ({ indicador, valor })) : []
   return <section className="card">
     <CardHeader title="Relieve y flujo superficial" subtitle="Modelo digital de elevación y derivadas topográficas" icon={<Mountain size={19} />} />
     <div className="panel-body module-stack">
+      <label className="action-row">
+        Modelo de terreno integrado
+        <select aria-label="Modelo de terreno integrado" value={choice} disabled={busy} onChange={(event) => setChoice(event.target.value as TerrainSource)}>
+          <option value="municipio">Municipio y cuenca alta · Copernicus DSM 30 m</option>
+          <option value="cabecera">Cabecera urbana · DTM IGAC 1:1000 a 4 m</option>
+        </select>
+      </label>
       <div className="action-row">
-        <button type="button" className="button button-primary" disabled={busy} onClick={onLoad}><Layers3 size={16} />{busy ? 'Procesando terreno…' : 'Procesar DEM de Pamplona'}</button>
+        <button type="button" className="button button-primary" disabled={busy} onClick={() => onLoad(choice)}><Layers3 size={16} />{busy ? 'Procesando terreno…' : 'Procesar terreno seleccionado'}</button>
         <FileInput label="Importar DEM GeoTIFF" accept=".tif,.tiff" disabled={busy} onFile={onFile} />
       </div>
       {error && <Notice warning>{error}</Notice>}
       {exportError && <Notice warning>{exportError}</Notice>}
       {terrain && <>
+        {terrain.dem && <Notice>{terrain.dem.description}{terrain.dem.streams ? ` Cauces quemados: ${terrain.dem.streams}.` : ''}</Notice>}
         <Table rows={summary} columns={[['indicador', 'Indicador'], ['valor', 'Valor']]} />
         {Boolean(terrain.contours) && <label className="checkbox"><input type="checkbox" checked={contours} onChange={(event) => setContours(event.target.checked)} /> Mostrar curvas de nivel</label>}
-        <div className="action-row">{[['elevation', 'Elevación'], ['slope', 'Pendiente'], ['direction', 'Dirección D8'], ['accumulation', 'Acumulación']].map(([layer, label]) =>
+        <div className="action-row">{[['elevation', 'Elevación'], ['slope', 'Pendiente'], ['direction', 'Dirección D8'], ['accumulation', 'Acumulación'], ['conditioned', 'DEM acondicionado']].map(([layer, label]) =>
           <button type="button" className="button button-small" key={layer} onClick={() => void exportRaster(layer)}><ArrowDownToLine size={15} />{label}</button>,
         )}</div>
       </>}
-      <Notice>Las trayectorias D8 indican hacia dónde escurre el terreno a escala de celda. El ráster de acumulación cuantifica el área contribuyente.</Notice>
+      <Notice>Las trayectorias D8 indican hacia dónde escurre el terreno a escala de celda y se calculan sobre un DEM acondicionado (relleno de depresiones y quema de cauces IGAC). La acumulación es un área contribuyente topográfica, no una inundación. El DTM de la cabecera solo cubre el casco urbano: las cuencas que nacen fuera quedan cortadas en su borde.</Notice>
     </div>
   </section>
 }

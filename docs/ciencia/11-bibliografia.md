@@ -62,6 +62,8 @@ Ninguna referencia se usa para respaldar una cifra que no aparezca en ella.
 - R — Freeman, T. G. (1991). Calculating catchment area with divergent flow based on a regular grid. *Computers & Geosciences*, 17(3), 413–422.
 - V — Barnes, R., Lehman, C. y Mulla, D. (2014). Priority-flood: An optimal depression-filling and watershed-labeling algorithm for digital elevation models. *Computers & Geosciences*, 62, 117–127. doi:10.1016/j.cageo.2013.04.024.
 - V — Barnes, R., Lehman, C. y Mulla, D. (2014b). An efficient assignment of drainage direction over flat surfaces in raster digital elevation models. *Computers & Geosciences*, 62, 128–135. doi:10.1016/j.cageo.2013.01.009.
+- V — Lindsay, J. B. (2016b). The practice of DEM stream burning revisited. *Earth Surface Processes and Landforms*, 41(5), 658–668. doi:10.1002/esp.3888. (Datos bibliográficos confirmados en dos índices; contenido no leído en texto completo.)
+- R — Planchon, O. y Darboux, F. (2001). A fast, simple and versatile algorithm to fill the depressions of digital elevation models. *Catena*, 46(2–3), 159–176. doi **[verificar]**.
 - R — Lindsay, J. B. (2016). Efficient hybrid breaching-filling sink removal methods for flow path enforcement in digital elevation models. *Hydrological Processes*, 30(6), 846–857.
 - R — Strahler, A. N. (1952). Hypsometric (area-altitude) analysis of erosional topography. *GSA Bulletin*, 63(11), 1117–1142.
 - R — Strahler, A. N. (1957). Quantitative analysis of watershed geomorphology. *Transactions AGU*, 38(6), 913–920.

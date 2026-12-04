@@ -25,7 +25,12 @@ Las pruebas automáticas están en [`tests/test_verificacion_independiente.py`](
 | Rango de isoyetas | P de 12 a 47 mm | 12 ≤ P̄ ≤ 47; Σ pesos = 1 | IDW convexo | `test_isoyetas_quedan_dentro_del_rango_observado` |
 | Pendiente de un plano | z = 500 − 0,1x | 5,7106° | atan(0,1) | `test_pendiente_de_un_plano_inclinado` |
 | Valle en V | 9×9, salida al sur | 81 celdas (la fila de borde drena lateralmente) | Conservación | `test_valle_en_v_conserva_todas_las_celdas_en_la_salida` |
-| **Depresión espuria** | Plano de 10×5 con un pozo de 5 m | ≥ 10 celdas en la cuenca de (2, 9) | Barnes et al. (2014) | `test_depresion_espuria_no_debe_truncar_la_cuenca` (**xfail estricto, A-01**) |
+| Depresión espuria | Plano de 10×5 con un pozo de 5 m | ≥ 10 celdas en la cuenca de (2, 9) | Barnes et al. (2014) | `test_depresion_espuria_no_debe_truncar_la_cuenca` (pasa desde la corrección de A-01) |
+| Relleno de un cuenco | 5×5, anillo a 10 m, desborde a 7 m, interior a 5 m y fondo a 2 m | Interior en 7 m + ε; volumen 8·2 + 1·5 = 21 m·celda | Barnes et al. (2014) | `test_relleno_cuenco_calculado_a_mano` |
+| Relleno frente a referencia independiente | 4 grillas aleatorias de 9×11 con NoData | Igual a Planchon y Darboux (2001) sin ε, a 10⁻⁹ m; vecino estrictamente más bajo en toda celda interior | Planchon y Darboux (2001) | `test_relleno_coincide_con_referencia_independiente` |
+| Meseta con una salida | 7×7, meseta a 50 m, borde a 60 m, salida a 40 m | Sin acondicionar < 25 celdas; acondicionado, 49 | Barnes et al. (2014) | `test_meseta_drena_hacia_su_unica_salida` |
+| Sin sumideros interiores | Grilla aleatoria de 15×13 con hueco NoData | Salidas solo en el borde o junto a NoData | Invariante | `test_acumulacion_conserva_celdas_y_no_deja_sumideros_interiores` |
+| Quema de cauce | Plano hacia el sur, línea diagonal quemada 5 m | La cuenca en el extremo crece por encima de una columna (10 celdas) | Lindsay (2016) | `test_quema_de_cauce_desvia_la_red_hacia_la_linea` |
 
 ## 8.2 Casos propuestos para los módulos nuevos
 
