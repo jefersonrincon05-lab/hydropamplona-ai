@@ -93,6 +93,9 @@ Estado: **en repositorio** (capa incluida y documentada), **disponible** (fuente
 Esta investigación no encontró un inventario técnico consolidado de eventos para la cabecera. Hay reportes de emergencias por lluvias y crecientes en Pamplona (por ejemplo, julio de 2026) y estudios de rondas de las quebradas urbanas. Fuentes a consultar: inventario DesInventar, Unidad Nacional para la Gestión del Riesgo de Desastres (UNGRD), Consejo Municipal de Gestión del Riesgo, componente de amenazas del PBOT y POMCA. **Ningún evento histórico se incorpora a la plataforma sin una fuente primaria y una fecha.**
 
 ## 5.3 Vacíos críticos
+
+> Actualización: la cartografía IGAC 1:1000 (curvas cada 1 m) y la geodatabase del PBOT 2015 cubren en parte los vacíos 1 y 2. Ver [12](12-evaluacion-datos-locales.md).
+
 1. Catastro del alcantarillado pluvial y de los sumideros.
 2. Un modelo de terreno urbano de alta resolución (DTM ≤ 2 m).
 3. Series de intensidad de lluvia de 5–60 min y curvas IDF locales verificadas.

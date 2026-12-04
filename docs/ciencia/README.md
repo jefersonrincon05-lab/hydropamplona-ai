@@ -15,6 +15,7 @@ Esta carpeta reúne la investigación técnica que sustenta la plataforma y el c
 | 9 | [Limitaciones e incertidumbre](09-limitaciones-e-incertidumbre.md) | Fuentes de error y cómo comunicarlas |
 | 10 | [Prompts para Antigravity y Codex](10-prompts-agentes.md) | Instrucciones técnicas listas para usar |
 | 11 | [Bibliografía](11-bibliografia.md) | Referencias con estado de verificación |
+| 12 | [Evaluación de datos locales aportados](12-evaluacion-datos-locales.md) | Cartografía IGAC 1:1000 y 1:10 000, geodatabase del PBOT 2015 |
 | — | [Auditoría 2026-12](auditoria-2026-12.md) | Hallazgos sobre el código en `main` (commit `ddef556`) |
 
 ## Convenciones
