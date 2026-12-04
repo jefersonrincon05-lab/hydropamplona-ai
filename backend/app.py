@@ -1,5 +1,7 @@
 """Same-origin FastAPI application for HydroPamplona AI."""
 import json
+import os
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -63,6 +65,51 @@ DEMO_SCENARIO = {
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+SCIENTIFIC_MODULES = {
+    "hydro_units": "Conversión de unidades y promedios ponderados por área",
+    "scs_cn": "Escorrentía de evento SCS-CN",
+    "water_balance": "Balance hídrico",
+    "science": "Precipitación (IDW) y método racional",
+    "terrain": "Acondicionamiento del DEM, D8 y cuencas",
+}
+
+
+@lru_cache(maxsize=1)
+def build_info() -> dict:
+    """Commit y fecha de compilación: build-info.json (Docker) o variables de la plataforma."""
+    path = ROOT / "build-info.json"
+    info = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    commit = (info.get("commit") or os.environ.get("RAILWAY_GIT_COMMIT_SHA")
+              or os.environ.get("RENDER_GIT_COMMIT") or os.environ.get("GIT_COMMIT") or None)
+    built = info.get("built_at")
+    if not built and (DIST / "index.html").is_file():
+        built = datetime.fromtimestamp((DIST / "index.html").stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+    if os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_PROJECT_ID"):
+        platform = "Railway"
+    elif os.environ.get("RENDER"):
+        platform = "Render"
+    else:
+        platform = info.get("platform") or "local"
+    return {"commit": commit, "built_at": built, "platform": platform}
+
+
+@app.get("/api/version")
+def version():
+    package = Path(__file__).resolve().parent
+    modules = {name: {"descripcion": text, "disponible": (package / f"{name}.py").is_file()}
+               for name, text in SCIENTIFIC_MODULES.items()}
+    return {
+        "aplicacion": "HydroPamplona AI",
+        "version": app.version,
+        **build_info(),
+        "motor_cientifico": {
+            "estado": "hidrología de evento disponible; modelo hidráulico 2D no integrado",
+            "modulos": modules,
+            "hidraulica_2d": False,
+        },
+    }
 
 
 @app.get("/api/demo")
@@ -432,6 +479,22 @@ PUBLIC_DATA = {
     "pamplona-dtm-cabecera-2m.tif", "pamplona-dtm-cabecera-4m.tif", "pamplona-drenaje-cabecera.geojson",
     "pamplona-edificaciones-cabecera.geojson",
 }
+
+
+CITY3D = DATA / "ciudad3d"
+CITY3D_FILES = {
+    "manifest.json", "urbano-dtm-4m.bin", "regional-dsm-30m.bin", "urbano-cobertura.png",
+    "regional-cobertura.png", "edificaciones.json", "nombres.json", "arboles.json",
+}
+
+
+@app.get("/data/ciudad3d/{name}", include_in_schema=False)
+def get_city3d(name: str):
+    path = CITY3D / name
+    if name not in CITY3D_FILES or not path.is_file():
+        raise HTTPException(404, "Capa no disponible.")
+    media = "application/octet-stream" if name.endswith(".bin") else None
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.get("/data/{name}", include_in_schema=False)

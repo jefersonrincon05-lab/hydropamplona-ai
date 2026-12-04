@@ -1,0 +1,222 @@
+{
+ "version": 1,
+ "crs": "EPSG:9377",
+ "origin": {
+  "x": 5038766,
+  "y": 2372426,
+  "longitude": -72.6485982327556,
+  "latitude": 7.370323972136236
+ },
+ "geo_to_local": [
+  110319.49939922534,
+  -86.94371397024952,
+  8015197.7921978505,
+  86.79704495838946,
+  110506.1400875314,
+  -808160.0716478253
+ ],
+ "local_to_geo": [
+  9.064574935103344e-06,
+  7.131802703952417e-09,
+  -72.64859823275566,
+  -7.119766084851364e-09,
+  9.049265297100817e-06,
+  7.370321274905298
+ ],
+ "geo_fit_max_error_m": 1.7632006383397134,
+ "urban_terrain": {
+  "file": "urbano-dtm-4m.bin",
+  "rows": 1115,
+  "columns": 925,
+  "transform": [
+   4.0,
+   0,
+   -1850.0,
+   0,
+   -4.0,
+   2230.0
+  ],
+  "encoding": {
+   "dtype": "uint16-le",
+   "scale": 0.01,
+   "offset": 2182.0,
+   "nodata": 65535
+  },
+  "min_m": 2182.02197265625,
+  "max_m": 2748.0,
+  "source": "DTM IGAC 1:1000 por TIN lineal (2 m), promediado a 4 m para visualización",
+  "vertical_datum": "No declarado por la fuente [verificar con el IGAC]"
+ },
+ "regional_terrain": {
+  "file": "regional-dsm-30m.bin",
+  "rows": 600,
+  "columns": 600,
+  "transform": [
+   30.0,
+   0,
+   -9000,
+   0,
+   -30.0,
+   9000
+  ],
+  "encoding": {
+   "dtype": "uint16-le",
+   "scale": 0.1,
+   "offset": 1531.0,
+   "nodata": 65535
+  },
+  "min_m": 1531.0073890255953,
+  "max_m": 3701.5779611872113,
+  "source": "Copernicus GLO-30 (DSM, EGM2008), reproyectado a 30 m",
+  "vertical_shift_m": -2.6354453689893944,
+  "vertical_shift_note": "Se restaron 2.64 m: mediana de DSM − DTM urbano en 2172 celdas de traslape sin arbolado ni construcción según WorldCover. Es una alineación visual, no una transformación geodésica entre datums; el DSM incluye vegetación y edificios.",
+  "hole": "Celdas totalmente cubiertas por el DTM urbano"
+ },
+ "textures": {
+  "urban": {
+   "file": "urbano-cobertura.png",
+   "pixel_m": 1.25,
+   "extent": [
+    -1850.0,
+    -2230.0,
+    1850.0,
+    2230.0
+   ]
+  },
+  "regional": {
+   "file": "regional-cobertura.png",
+   "pixel_m": 10,
+   "extent": [
+    -9000,
+    -9000,
+    9000,
+    9000
+   ]
+  }
+ },
+ "classes": [
+  {
+   "index": 1,
+   "name": "WorldCover · arbolado",
+   "color": "#6d8a58"
+  },
+  {
+   "index": 2,
+   "name": "WorldCover · matorral",
+   "color": "#98a066"
+  },
+  {
+   "index": 3,
+   "name": "WorldCover · pastizal",
+   "color": "#aab67d"
+  },
+  {
+   "index": 4,
+   "name": "WorldCover · cultivos",
+   "color": "#c3bb80"
+  },
+  {
+   "index": 5,
+   "name": "WorldCover · área construida (en la cabecera, sobre todo calles)",
+   "color": "#d3cfc8"
+  },
+  {
+   "index": 6,
+   "name": "WorldCover · suelo desnudo",
+   "color": "#c8b899"
+  },
+  {
+   "index": 7,
+   "name": "WorldCover · nieve y hielo",
+   "color": "#eeeeee"
+  },
+  {
+   "index": 8,
+   "name": "WorldCover · agua",
+   "color": "#6b9bc3"
+  },
+  {
+   "index": 9,
+   "name": "WorldCover · humedal",
+   "color": "#7ea499"
+  },
+  {
+   "index": 10,
+   "name": "WorldCover · manglar",
+   "color": "#4f8a60"
+  },
+  {
+   "index": 11,
+   "name": "WorldCover · musgos y líquenes",
+   "color": "#b9b99b"
+  },
+  {
+   "index": 20,
+   "name": "IGAC · bosque y vegetación arbórea",
+   "color": "#4e7a3b"
+  },
+  {
+   "index": 21,
+   "name": "IGAC · zona verde",
+   "color": "#8dbf62"
+  },
+  {
+   "index": 22,
+   "name": "IGAC · zona dura",
+   "color": "#d2cdc3"
+  },
+  {
+   "index": 23,
+   "name": "IGAC · cuerpo de agua (río, quebrada, depósito)",
+   "color": "#4a8cc8"
+  },
+  {
+   "index": 24,
+   "name": "IGAC · huella de construcción",
+   "color": "#9a8878"
+  },
+  {
+   "index": 25,
+   "name": "IGAC · borde de vía",
+   "color": "#575757"
+  },
+  {
+   "index": 26,
+   "name": "IGAC · eje de vía",
+   "color": "#efe9da"
+  },
+  {
+   "index": 27,
+   "name": "IGAC · muro",
+   "color": "#7a6e65"
+  },
+  {
+   "index": 28,
+   "name": "IGAC · puente",
+   "color": "#d9a441"
+  },
+  {
+   "index": 29,
+   "name": "IGAC · drenaje sencillo",
+   "color": "#3f86c9"
+  }
+ ],
+ "buildings": {
+  "file": "edificaciones.json",
+  "count": 4148,
+  "height": "estimada (configurable)"
+ },
+ "names": {
+  "file": "nombres.json",
+  "count": 679
+ },
+ "trees": {
+  "file": "arboles.json",
+  "count": 4606
+ },
+ "credits": [
+  "IGAC, Cartografía básica 1:1000 de la cabecera de Pamplona (54518000, 2025-04-29), CC BY 4.0",
+  "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "© ESA WorldCover project / Contains modified Copernicus Sentinel data (2021), CC BY 4.0"
+ ]
+}

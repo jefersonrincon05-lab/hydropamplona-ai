@@ -1,7 +1,7 @@
-import { StrictMode, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, StrictMode, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowDownToLine, BarChart3, BookOpen, BrainCircuit, ChevronDown, ChevronRight, CloudRain, Droplets, FlaskConical, Gauge,
+  ArrowDownToLine, BarChart3, BookOpen, BrainCircuit, Building2, ChevronDown, ChevronRight, CloudRain, Droplets, FlaskConical, Gauge,
   LayoutDashboard, Map as MapIcon, MapPin, Menu, Moon, SlidersHorizontal, Sun, Waves, X,
 } from 'lucide-react'
 import MapPanel from './MapPanel'
@@ -12,7 +12,10 @@ import {
 } from './panels'
 import type { ScenarioResult } from './panels'
 import type { Basin, Geography, Method, RainData, RainResult, Relief, Runoff, RunoffInput, TerrainResult, TerrainSource } from './types'
+import { useVersion, VersionBadge } from './version'
 import './styles.css'
+
+const CityView = lazy(() => import('./CityView'))
 
 const defaultInput: RunoffInput = {
   intensity_mm_h: 45, duration_minutes: 60, precipitation_mm: 45, area_km2: 0.6,
@@ -22,6 +25,7 @@ const defaultInput: RunoffInput = {
 
 const nav = [
   { id: 'panel', name: 'Panel de simulación', icon: LayoutDashboard },
+  { id: 'ciudad', name: 'Ciudad 3D', icon: Building2 },
   { id: 'territorio', name: 'Territorio', icon: MapIcon },
   { id: 'precipitacion', name: 'Precipitación', icon: CloudRain },
   { id: 'escorrentia', name: 'Escorrentía', icon: Droplets },
@@ -34,6 +38,7 @@ type Page = typeof nav[number]['id']
 
 const descriptions: Record<Page, string> = {
   panel: 'Explora la precipitación y la respuesta hidrológica del territorio.',
+  ciudad: 'Modelo tridimensional de la cabecera con terreno, edificaciones, cauces y vegetación.',
   territorio: 'Consulta las capas geográficas y analiza las rutas de flujo del terreno.',
   precipitacion: 'Estima la lluvia media con Thiessen, isoyetas y promedio aritmético.',
   escorrentia: 'Calcula la lámina, el volumen y el caudal pico de un evento.',
@@ -97,6 +102,7 @@ function App() {
   const [outletCandidate, setOutletCandidate] = useState<Coordinate | null>(null)
   const [pickingOutlet, setPickingOutlet] = useState(false)
   const [runoffMap, setRunoffMap] = useState<ScenarioMap | null>(null)
+  const version = useVersion()
 
   const pickOutlet = useCallback((coordinate: Coordinate) => {
     setOutletCandidate(coordinate)
@@ -309,9 +315,9 @@ function App() {
       <button className="mobile-close icon-button" type="button" onClick={() => setDrawer(false)} aria-label="Cerrar menú"><X size={19} /></button>
       <nav aria-label="Módulos de la plataforma">
         <div className="nav-label">ANÁLISIS</div>
-        {nav.slice(0, 5).map((item) => <a href={`#${item.id}`} onClick={() => go(item.id)} key={item.id} className={page === item.id ? 'nav-active' : ''} aria-current={page === item.id ? 'page' : undefined}><item.icon size={19} />{item.name}</a>)}
+        {nav.slice(0, 6).map((item) => <a href={`#${item.id}`} onClick={() => go(item.id)} key={item.id} className={page === item.id ? 'nav-active' : ''} aria-current={page === item.id ? 'page' : undefined}><item.icon size={19} />{item.name}</a>)}
         <div className="nav-label nav-label-secondary">RECURSOS</div>
-        {nav.slice(5).map((item) => <a href={`#${item.id}`} onClick={() => go(item.id)} key={item.id} className={page === item.id ? 'nav-active' : ''} aria-current={page === item.id ? 'page' : undefined}><item.icon size={19} />{item.name}</a>)}
+        {nav.slice(6).map((item) => <a href={`#${item.id}`} onClick={() => go(item.id)} key={item.id} className={page === item.id ? 'nav-active' : ''} aria-current={page === item.id ? 'page' : undefined}><item.icon size={19} />{item.name}</a>)}
       </nav>
       <div className="sidebar-foot"><span className="sidebar-pin"><MapPin size={16} /></span><div><b>Pamplona, Colombia</b><small>Norte de Santander</small></div></div>
     </aside>
@@ -320,11 +326,25 @@ function App() {
         <div className="topbar-path"><button className="icon-button mobile-menu" type="button" aria-label="Abrir menú" onClick={() => setDrawer(true)}><Menu size={22} /></button>
           <span>Laboratorio</span><ChevronRight size={14} /><strong>{current.name}</strong>
         </div>
-        <div className="header-actions"><span className="municipality"><MapPin size={15} /> Pamplona, Colombia</span>
+        <div className="header-actions"><VersionBadge version={version} /><span className="municipality"><MapPin size={15} /> Pamplona, Colombia</span>
           <button className="icon-button theme-toggle" type="button" title={dark ? 'Modo claro' : 'Modo oscuro'} aria-label={dark ? 'Activar modo claro' : 'Activar modo oscuro'} onClick={() => setDark(!dark)}>{dark ? <Sun size={19} /> : <Moon size={18} />}</button>
         </div>
       </header>
-      <main className="main-content" id="contenido">
+      {page === 'ciudad' && <main className="city-main" id="contenido">
+        <Suspense fallback={<div className="city-loading" role="status"><span className="city-spinner" /><b>Cargando el visor 3D</b></div>}>
+          <CityView version={version} basin={basin} onCatchment={(output) => {
+            setCatchment(output)
+            setOutletCandidate(null)
+            setBasin(output.basin)
+            setRain(null)
+          }} onUseCatchment={() => {
+            if (!catchment) return
+            setInput((current) => ({ ...current, area_km2: catchment.area_km2 }))
+            go('escorrentia')
+          }} />
+        </Suspense>
+      </main>}
+      {page !== 'ciudad' && <main className="main-content" id="contenido">
         <div className="page-heading">
           <div><h1>{current.name}</h1><p>{descriptions[page]}</p></div>
           {(page === 'panel' || page === 'escorrentia' || page === 'escenarios') && <div className="scenario-picker">
@@ -382,7 +402,7 @@ function App() {
         {page === 'resultados' && <Reports rows={scenarioResults} geography={selectedGeography} method={method} runoff={result} rain={rain} />}
         {page === 'metodologia' && <Methodology result={result} />}
         <footer className="workspace-foot">HydroPamplona AI <span>·</span> Análisis hidrológico de evento</footer>
-      </main>
+      </main>}
     </div>
   </div>
 }

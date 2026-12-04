@@ -7,6 +7,10 @@ RUN npm run build
 
 FROM python:3.12-slim
 WORKDIR /app
+# Railway y Render exponen el commit como argumento de compilación; GIT_COMMIT sirve en local.
+ARG RAILWAY_GIT_COMMIT_SHA=""
+ARG RENDER_GIT_COMMIT=""
+ARG GIT_COMMIT=""
 # Las ruedas de rasterio enlazan libexpat, que la imagen slim de Debian 13 ya no trae.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libexpat1 \
@@ -16,7 +20,9 @@ COPY requirements.txt ./
 COPY --chown=10001:10001 backend/ backend/
 COPY --chown=10001:10001 data/ data/
 COPY --chown=10001:10001 --from=frontend /build/dist frontend/dist
-RUN python -m pip install --no-cache-dir -r requirements.txt \
+RUN commit="${RAILWAY_GIT_COMMIT_SHA:-${RENDER_GIT_COMMIT:-$GIT_COMMIT}}" \
+    && printf '{"commit": "%s", "built_at": "%s"}\n' "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > build-info.json \
+    && python -m pip install --no-cache-dir -r requirements.txt \
     && useradd --uid 10001 --create-home hydro
 USER hydro
 EXPOSE 3000
