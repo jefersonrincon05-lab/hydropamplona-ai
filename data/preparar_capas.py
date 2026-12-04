@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from math import ceil, floor
 from pathlib import Path
 
 import numpy as np
@@ -14,8 +15,9 @@ from pyproj import Geod, Transformer
 from rasterio.enums import Resampling
 from rasterio.transform import from_bounds
 from rasterio.warp import reproject, transform_bounds
+from rasterio.windows import Window
 from rasterio.windows import from_bounds as window_from_bounds
-from shapely.geometry import LineString, Point, mapping, shape
+from shapely.geometry import LineString, Point, box, mapping, shape
 
 DIRECTORY = Path(__file__).resolve().parent
 BOUNDS = (-72.85, 7.23, -72.5, 7.5)
@@ -109,10 +111,48 @@ def layer_stations(inputs, municipality):
     collection("pamplona-estaciones.geojson", stations)
 
 
+def layer_hydrography(inputs):
+    extent = box(*BOUNDS)
+    zones = json.loads((inputs / "subzone-abierta.geojson").read_text())["features"]
+    features = []
+    for zone in zones:
+        fields = zone["properties"]
+        geometry = shape(zone["geometry"]).intersection(extent)
+        if geometry.geom_type in {"Polygon", "MultiPolygon"} and not geometry.is_empty:
+            features.append(feature(
+                shapely.set_precision(geometry, 0.000001), codigo=int(fields["cod_szh"]),
+                nombre=fields["nom_szh"], zona=fields["nom_zh"],
+                fuente="IDEAM, Zonificación Hidrográfica Colombia, Datos Abiertos (recorte)",
+                licencia="CC BY-SA 4.0",
+            ))
+    assert len(features) == 4
+    collection("pamplona-subzonas.geojson", features)
+    channels = json.loads((inputs / "drain-all.geojson").read_text())["features"]
+    features = []
+    for channel in channels:
+        fields = channel["properties"]
+        geometry = shape(channel["geometry"]).intersection(extent).simplify(0.0001)
+        if geometry.geom_type in {"LineString", "MultiLineString"} and not geometry.is_empty:
+            features.append(feature(
+                shapely.set_precision(geometry, 0.000001),
+                codigo=fields["OBJECTID"], nombre=fields["NOMBRE_GEOGRAFICO"] or "",
+                estado=fields["ESTADO_DRENAJE"],
+            ))
+    write_json("pamplona-hidrografia.geojson", {
+        "type": "FeatureCollection", "features": features,
+        "fuente": "IGAC, Cartografía básica vectorial 1:25.000, Drenaje Sencillo (recorte)",
+        "licencia": "CC BY 4.0",
+    })
+
+
 def crop(source, bounds, name, credit, unit=None):
     with rasterio.open(source) as dataset:
         raw_window = window_from_bounds(*bounds, transform=dataset.transform)
-        window = raw_window.round_offsets().round_lengths()
+        col = floor(round(raw_window.col_off, 8))
+        row = floor(round(raw_window.row_off, 8))
+        stop_col = ceil(round(raw_window.col_off + raw_window.width, 8))
+        stop_row = ceil(round(raw_window.row_off + raw_window.height, 8))
+        window = Window(col, row, stop_col - col, stop_row - row)
         pixels = dataset.read(1, window=window)
         transform = dataset.window_transform(window)
         profile = dataset.profile.copy()
@@ -164,9 +204,7 @@ def raster_layers(inputs, municipality):
     projected_slope = reproject_for_map(
         slope, source_transform, target_transform, size, Resampling.bilinear
     )
-    gradient_y, gradient_x = np.gradient(
-        projected, target_transform.a * 0.83, target_transform.a * 0.83
-    )
+    gradient_y, gradient_x = np.gradient(projected, target_transform.a * 0.8)
     illumination = (1 + gradient_x - gradient_y) / np.sqrt(
         3 * (1 + np.square(gradient_x) + np.square(gradient_y))
     )
@@ -208,7 +246,9 @@ def raster_layers(inputs, municipality):
                 continue
             clipped = LineString(line).intersection(municipality)
             if clipped.geom_type in {"LineString", "MultiLineString"} and not clipped.is_empty:
-                contours.append(feature(clipped, elevacion_m=elevation, fuente=CREDIT))
+                contours.append(feature(
+                    shapely.set_precision(clipped, 0.000001), elevacion_m=elevation, fuente=CREDIT
+                ))
     collection("pamplona-curvas.geojson", contours)
     land, land_transform = crop(inputs / "landcover.tif", BOUNDS, "pamplona-cobertura.tif", WORLD)
     land_on_map = reproject_for_map(land, land_transform, target_transform, size, Resampling.nearest)
@@ -236,6 +276,7 @@ def main():
     municipality = layer_territory(args.inputs)
     layer_stations(args.inputs, municipality)
     raster_layers(args.inputs, municipality)
+    layer_hydrography(args.inputs)
 
 
 if __name__ == "__main__":
