@@ -1,0 +1,257 @@
+"""Verificación independiente de las ecuaciones implementadas.
+
+Cada valor esperado se obtiene a mano o con una implementación separada de la
+fórmula publicada, sin reutilizar el código de ``backend``. Las referencias y
+la deducción de cada caso están en ``docs/ciencia/08-casos-de-prueba.md``.
+"""
+
+import math
+
+import numpy as np
+import pytest
+from pyproj import Transformer
+from rasterio.io import MemoryFile
+from rasterio.transform import from_origin
+from shapely.geometry import box, mapping
+
+from backend.science import precipitation, runoff
+from backend.terrain import analyze_dem, delineate_catchment
+
+
+# --- Fórmulas de referencia, escritas de forma independiente -----------------
+
+def scs_cn_reference(p_mm, cn, ia_ratio=0.2):
+    """USDA SCS (1986) TR-55, ecuaciones 2-1 a 2-4, en milímetros."""
+    s = 25_400.0 / cn - 254.0
+    ia = ia_ratio * s
+    return 0.0 if p_mm <= ia else (p_mm - ia) ** 2 / (p_mm - ia + s)
+
+
+def scs_cn_inches(p_in, cn):
+    """La misma ecuación en pulgadas, S = 1000/CN − 10 (TR-55, ec. 2-4)."""
+    s = 1000.0 / cn - 10.0
+    ia = 0.2 * s
+    return 0.0 if p_in <= ia else (p_in - ia) ** 2 / (p_in - ia + s)
+
+
+def gauge(identifier, longitude, depth, latitude=0.0):
+    return {"id": identifier, "longitude": longitude, "latitude": latitude, "precipitation_mm": depth}
+
+
+def runoff_default(p_mm, i_mm_h=10.0, area_km2=1.0, c=0.5, cn=80.0, **kwargs):
+    return runoff(p_mm, i_mm_h, area_km2, c, cn, **kwargs)
+
+
+# --- Método racional ----------------------------------------------------------
+
+def test_racional_constante_de_unidades():
+    # Q = C·i·A/3.6: 1 mm/h sobre 1 km² con C = 1 equivale a 10⁶·10⁻³/3600 m³/s.
+    result = runoff(10, 1, 1, 1.0, 80)["rational"]
+    assert result["peak_m3_s"] == pytest.approx(1_000 / 3_600, rel=1e-12)
+    assert result["peak_m3_s"] == pytest.approx(0.27778, abs=1e-5)
+
+
+def test_racional_caso_calculado_a_mano():
+    # C = 0,5; i = 50 mm/h; A = 0,5 km² → Q = 0,5·50·0,5/3,6 = 3,4722 m³/s.
+    # Lámina C·P con P = 50 mm → 25 mm; volumen = 25 mm·0,5 km²·1000 = 12 500 m³.
+    result = runoff(50, 50, 0.5, 0.5, 80)["rational"]
+    assert result["peak_m3_s"] == pytest.approx(3.472222, rel=1e-6)
+    assert result["runoff_mm"] == pytest.approx(25.0)
+    assert result["volume_m3"] == pytest.approx(12_500.0)
+    assert result["runoff_mm"] + result["losses_mm"] == pytest.approx(50.0)
+
+
+def test_racional_marca_el_limite_de_80_ha():
+    # HEC-22 (FHWA, 2024) y la Resolución 0330 de 2017 (art. 135) restringen el
+    # método racional a áreas menores de 80 ha = 0,8 km².
+    assert runoff(10, 10, 0.79, 0.5, 80)["rational"]["within_fhwa_recommended_area"] is True
+    assert runoff(10, 10, 0.81, 0.5, 80)["rational"]["within_fhwa_recommended_area"] is False
+
+
+# --- SCS-CN -------------------------------------------------------------------
+
+@pytest.mark.parametrize("p_mm, cn", [(5, 60), (25, 70), (50, 75), (100, 80), (180, 90), (60, 98)])
+def test_scs_cn_coincide_con_la_formula_tr55(p_mm, cn):
+    assert runoff_default(p_mm, cn=cn)["scs_cn"]["runoff_mm"] == pytest.approx(
+        scs_cn_reference(p_mm, cn), rel=1e-12, abs=1e-12
+    )
+
+
+def test_scs_cn_consistencia_si_y_unidades_inglesas():
+    # P = 5 in = 127 mm, CN = 80: S = 2,5 in, Ia = 0,5 in, Q = 4,5²/7 = 2,8929 in.
+    expected_in = 4.5 ** 2 / 7.0
+    assert scs_cn_inches(5.0, 80) == pytest.approx(expected_in)
+    result = runoff_default(127.0, cn=80)["scs_cn"]
+    assert result["retention_mm"] == pytest.approx(63.5)
+    assert result["initial_abstraction_mm"] == pytest.approx(12.7)
+    assert result["runoff_mm"] == pytest.approx(expected_in * 25.4, rel=1e-12)
+
+
+def test_scs_cn_casos_limite_y_balance_de_masa():
+    # P ≤ Ia → Pe = 0. CN 70: S = 108,857 mm, Ia = 21,771 mm.
+    below = runoff_default(20.0, cn=70)["scs_cn"]
+    assert below["runoff_mm"] == 0.0
+    assert below["initial_abstraction_used_mm"] == pytest.approx(20.0)
+    # CN = 100 → S = 0 → toda la lluvia escurre.
+    assert runoff_default(42.0, cn=100)["scs_cn"]["runoff_mm"] == pytest.approx(42.0)
+    # P = Ia + Fa + Pe en todo el dominio.
+    for p_mm in (0.0, 1.0, 12.7, 30.0, 250.0):
+        r = runoff_default(p_mm, cn=80)["scs_cn"]
+        total = r["initial_abstraction_used_mm"] + r["actual_retention_mm"] + r["runoff_mm"]
+        assert total == pytest.approx(p_mm, abs=1e-9)
+
+
+def test_scs_cn_retencion_tiende_a_s_con_lluvia_grande():
+    # Fa/S → 1 cuando P → ∞ (hipótesis de proporcionalidad Fa/S = Pe/(P − Ia)).
+    r = runoff_default(20_000.0, cn=75)["scs_cn"]
+    assert r["actual_retention_mm"] / r["retention_mm"] == pytest.approx(1.0, abs=0.01)
+
+
+def test_scs_cn_monotono_en_lluvia_y_numero_de_curva():
+    depths = [runoff_default(p, cn=75)["scs_cn"]["runoff_mm"] for p in range(0, 301, 10)]
+    assert all(b >= a for a, b in zip(depths, depths[1:]))
+    by_cn = [runoff_default(80.0, cn=cn)["scs_cn"]["runoff_mm"] for cn in range(40, 101, 5)]
+    assert all(b > a for a, b in zip(by_cn, by_cn[1:]))
+
+
+def test_condicion_antecedente_swat():
+    # Neitsch et al. (2011), ecuaciones 2:1.1.4 y 2:1.1.5, calculadas aparte.
+    cn2 = 75.0
+    cn1 = cn2 - 20 * (100 - cn2) / (100 - cn2 + math.exp(2.533 - 0.0636 * (100 - cn2)))
+    cn3 = cn2 * math.exp(0.00673 * (100 - cn2))
+    assert cn1 == pytest.approx(56.863, abs=1e-3)
+    assert cn3 == pytest.approx(88.742, abs=1e-3)
+    assert runoff_default(50, cn=cn2, moisture="dry")["scs_cn"]["adjusted_cn"] == pytest.approx(cn1)
+    assert runoff_default(50, cn=cn2, moisture="wet")["scs_cn"]["adjusted_cn"] == pytest.approx(cn3)
+    for cn in np.linspace(30, 100, 71):
+        dry = runoff_default(50, cn=cn, moisture="dry")["scs_cn"]["adjusted_cn"]
+        wet = runoff_default(50, cn=cn, moisture="wet")["scs_cn"]["adjusted_cn"]
+        assert dry <= cn + 1e-12 <= wet + 2e-12 and wet <= 100 + 1e-9
+
+
+def test_cn_compuesto_subestima_la_escorrentia_de_subareas():
+    """Documenta la no linealidad del método, no un error de codificación.
+
+    20 % impermeable (CN 98) y 80 % permeable (CN 70), P = 50 mm.
+    CN ponderado 75,6 → Pe ≈ 9,77 mm. Subáreas: 0,2·44,28 + 0,8·5,81 ≈ 13,50 mm.
+    La plataforma pondera CN (backend/app.py, surface_parameters). Ver hallazgo A-03.
+    """
+    weighted_cn = 0.2 * 98 + 0.8 * 70
+    lumped = runoff_default(50.0, cn=weighted_cn)["scs_cn"]["runoff_mm"]
+    distributed = 0.2 * scs_cn_reference(50.0, 98) + 0.8 * scs_cn_reference(50.0, 70)
+    assert lumped == pytest.approx(9.77, abs=0.01)
+    assert distributed == pytest.approx(13.50, abs=0.01)
+    assert (distributed - lumped) / distributed > 0.25
+
+
+# --- Hidrograma unitario SCS --------------------------------------------------
+
+def test_factor_de_pico_scs_en_si():
+    # 484 ft³/s por mi²·in para Tp en horas (NEH 630, cap. 16) → m³/s por km²·mm.
+    factor_si = 484 * 0.3048 ** 3 / (2.589988110336 * 25.4)
+    assert factor_si == pytest.approx(0.2083, abs=1e-4)
+
+
+def test_pico_del_hidrograma_unitario_scs():
+    # A = 10 km², D = 60 min, Tc = 120 min → Tp = D/2 + 0,6·Tc = 0,5 + 1,2 = 1,7 h.
+    r = runoff_default(80.0, area_km2=10.0, cn=80, concentration_minutes=120, duration_minutes=60)["scs_cn"]
+    pe = scs_cn_reference(80.0, 80)
+    assert r["unit_hydrograph_peak_time_h"] == pytest.approx(1.7)
+    assert r["peak_m3_s"] == pytest.approx(0.208 * 10.0 * pe / 1.7, rel=1e-12)
+
+
+# --- Precipitación espacial ---------------------------------------------------
+
+def test_lluvia_uniforme_coincide_en_los_tres_metodos():
+    basin = mapping(box(-0.02, -0.01, 0.02, 0.01))
+    stations = [gauge("A", -0.015, 33.0), gauge("B", 0.0, 33.0, 0.005), gauge("C", 0.012, 33.0, -0.004)]
+    result = precipitation(basin, stations)
+    for key in ("arithmetic_mm", "thiessen_mm", "isohyet_mm"):
+        assert result[key] == pytest.approx(33.0, abs=1e-9)
+
+
+def test_thiessen_pesos_dependen_solo_de_la_geometria():
+    basin = mapping(box(-0.02, -0.01, 0.02, 0.01))
+    first = precipitation(basin, [gauge("A", -0.01, 10), gauge("B", 0.01, 90)])
+    second = precipitation(basin, [gauge("A", -0.01, 70), gauge("B", 0.01, 5)])
+    weights = [row["weight"] for row in first["thiessen_areas"]]
+    assert weights == pytest.approx([row["weight"] for row in second["thiessen_areas"]], abs=1e-12)
+    assert weights == pytest.approx([0.5, 0.5], abs=2e-7)
+    assert sum(weights) == pytest.approx(1.0, abs=1e-9)
+
+
+def test_thiessen_estacion_exterior_lejana_no_aporta():
+    basin = mapping(box(-0.01, -0.01, 0.01, 0.01))
+    result = precipitation(basin, [gauge("A", 0.0, 20), gauge("LEJOS", 0.5, 500)])
+    rows = {row["station_id"]: row for row in result["thiessen_areas"]}
+    assert rows["LEJOS"]["weight"] == pytest.approx(0.0, abs=1e-12)
+    assert result["thiessen_mm"] == pytest.approx(20.0, abs=1e-9)
+
+
+def test_isoyetas_quedan_dentro_del_rango_observado():
+    basin = mapping(box(-0.02, -0.01, 0.02, 0.01))
+    stations = [gauge("A", -0.018, 12.0), gauge("B", 0.0, 47.0, 0.008), gauge("C", 0.015, 30.0, -0.006)]
+    result = precipitation(basin, stations, band_width_mm=5)
+    assert 12.0 <= result["isohyet_mm"] <= 47.0
+    assert sum(row["weight"] for row in result["isohyet_areas"]) == pytest.approx(1.0, abs=1e-7)
+
+
+# --- Terreno ------------------------------------------------------------------
+
+CELL_M = 30.0
+ORIGIN = (5_000_000.0, 2_000_000.0)
+
+
+def geotiff(values):
+    elevation = np.asarray(values, dtype=np.float32)
+    with MemoryFile() as memory:
+        with memory.open(
+            driver="GTiff", height=elevation.shape[0], width=elevation.shape[1], count=1,
+            dtype=elevation.dtype, crs="EPSG:9377", nodata=np.nan,
+            transform=from_origin(*ORIGIN, CELL_M, CELL_M),
+        ) as dataset:
+            dataset.write(elevation, 1)
+            dataset.set_band_unit(1, "m")
+        return memory.read()
+
+
+def cell_lonlat(row, column):
+    x = ORIGIN[0] + (column + 0.5) * CELL_M
+    y = ORIGIN[1] - (row + 0.5) * CELL_M
+    return Transformer.from_crs(9377, 4326, always_xy=True).transform(x, y)
+
+
+def test_pendiente_de_un_plano_inclinado():
+    # z = 500 − 0,1·x → |∇z| = 0,1 → pendiente = atan(0,1) = 5,7106°.
+    columns = np.arange(12)
+    plane = np.tile(500 - 0.1 * CELL_M * columns, (8, 1))
+    result = analyze_dem(geotiff(plane))
+    assert result["mean_slope_deg"] == pytest.approx(math.degrees(math.atan(0.1)), abs=1e-4)
+
+
+def test_valle_en_v_conserva_todas_las_celdas_en_la_salida():
+    # Valle en V que drena al sur: toda celda llega a la salida, sin sumideros.
+    rows, columns = 9, 9
+    r, c = np.mgrid[0:rows, 0:columns]
+    valley = 1_000 + 3.0 * np.abs(c - 4) + 1.0 * (rows - 1 - r)
+    lon, lat = cell_lonlat(rows - 1, 4)
+    result = delineate_catchment(geotiff(valley), lon, lat)
+    # La fila del borde sur no tiene vecino aguas abajo dentro de la grilla, así
+    # que su máximo descenso es lateral (3 m/30 m) hacia el cauce: drenan las 81.
+    assert result["cells"] == rows * columns
+    assert result["touches_dem_edge"] is True
+    assert result["area_km2"] == pytest.approx(result["cells"] * CELL_M ** 2 / 1e6)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Hallazgo A-01: D8 opera sobre el DEM sin acondicionar; una depresión trunca la cuenca.",
+)
+def test_depresion_espuria_no_debe_truncar_la_cuenca():
+    # Plano que cae hacia el este con una depresión de 5 m en (2, 4). Con un DEM
+    # acondicionado (Barnes et al., 2014) la fila 2 completa drena a (2, 9).
+    plane = np.tile(100.0 - np.arange(10), (5, 1))
+    plane[2, 4] -= 5.0
+    lon, lat = cell_lonlat(2, 9)
+    result = delineate_catchment(geotiff(plane), lon, lat)
+    assert result["cells"] >= 10

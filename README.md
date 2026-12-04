@@ -38,3 +38,5 @@ npm run build --prefix frontend
 - [Métodos y referencias](docs/metodologia.md)
 - [Fuentes y atribuciones](docs/fuentes.md)
 - [Despliegue y alojamiento](docs/despliegue.md)
+- [Base científica y auditoría](docs/ciencia/README.md)
+- [Instrucciones para agentes](AGENTS.md)
