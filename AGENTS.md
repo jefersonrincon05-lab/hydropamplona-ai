@@ -12,6 +12,8 @@ Stack: FastAPI (Python 3.12, NumPy, SciPy, Shapely, PyProj, Rasterio), React + T
 
 - Lee `README.md`, `docs/` y `docs/ciencia/auditoria-*.md` antes de cambiar código científico.
 - Trabaja en una rama propia. No reescribas el historial ni sobrescribas el trabajo de otro agente; integra con merge.
+- Los cambios del motor en `dev-codex` se documentan en [metodología](docs/metodologia_hidrologica.md), [contratos de API](docs/contratos_api.md) y [pruebas científicas](docs/pruebas_cientificas.md). Coordina cambios de interfaz y cartografía con Antigravity.
+- Para publicar cambios aprobados de varios agentes, sigue la [integración y verificación del despliegue](docs/despliegue.md#integración-y-verificación-de-cambios-aprobados).
 - Antes de proponer un cambio, ejecuta:
   ```sh
   python -m pytest -q
@@ -22,7 +24,7 @@ Stack: FastAPI (Python 3.12, NumPy, SciPy, Shapely, PyProj, Rasterio), React + T
 ## Reglas científicas (obligatorias)
 
 1. **Nada inventado.** No escribas datos, coordenadas, coeficientes, curvas IDF, eventos históricos, resultados ni referencias sin fuente verificable. Si falta un dato, deja el campo vacío, márcalo **[verificar]** y documenta la tarea.
-2. **Cada ecuación con su fuente, sus unidades y su dominio.** Implementa solo fórmulas documentadas en `docs/ciencia/02-ecuaciones-y-unidades.md`, o añádelas allí con la referencia primaria. Los nombres de variables y campos llevan sufijo de unidad (`_mm`, `_mm_h`, `_km2`, `_m3_s`, `_min`, `_m`).
+2. **Cada ecuación con su fuente, sus unidades y su dominio.** Verifica el [formulario general](docs/ciencia/02-ecuaciones-y-unidades.md) y documenta en [ecuaciones implementadas](docs/ecuaciones.md) las convenciones, referencias y tolerancias del código. Los nombres de variables y campos llevan sufijo de unidad (`_mm`, `_mm_h`, `_km2`, `_m3_s`, `_min`, `_m`).
 3. **Dominio de validez.** Ningún método se aplica fuera de `docs/ciencia/03-condiciones-de-aplicacion.md` sin advertencia visible. Ejemplos:
    - Método racional solo con A < 0,8 km² y duración ≥ Tc.
    - Kirpich fuera de su rango de pendientes.

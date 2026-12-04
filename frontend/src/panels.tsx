@@ -37,6 +37,7 @@ const fieldDetails = {
   precipitation_mm: { label: 'Precipitación acumulada', unit: 'mm', min: 0, max: 3000, ceiling: 200, step: 0.1 },
   runoff_coefficient: { label: 'Coeficiente C del resto del área', unit: '', min: 0, max: 1, ceiling: 1, step: 0.01 },
   curve_number: { label: 'Número de curva CN del resto del área', unit: '', min: 30, max: 100, ceiling: 100, step: 1 },
+  initial_abstraction_ratio: { label: 'Relación de abstracción inicial (λ)', unit: '', min: 0, max: 1, ceiling: 1, step: 0.01 },
   concentration_minutes: { label: 'Tiempo de concentración', unit: 'min', min: 1, max: 10080, ceiling: 180, step: 1 },
   area_km2: { label: 'Área del escenario', unit: 'km²', min: 0.001, max: 15000, ceiling: 100, step: 0.001 },
   impervious_pct: { label: 'Área impermeable', unit: '%', min: 0, max: 100, ceiling: 100, step: 1 },
@@ -89,6 +90,7 @@ export function Simulation({ input, onInput, method, setMethod, onReset }: {
           <option value="dry">Seca (I)</option><option value="normal">Normal (II)</option><option value="wet">Húmeda (III)</option>
         </select>
       </label>}
+      {method === 'scs_cn' && <NumberField name="initial_abstraction_ratio" value={input.initial_abstraction_ratio} onChange={update} />}
       <button className="text-button composition-toggle" type="button" onClick={() => setComposition(!showComposition)} aria-expanded={showComposition}>
         {showComposition ? 'Ocultar configuración del área' : 'Configurar área y cobertura'} <ArrowRight size={14} />
       </button>
@@ -99,8 +101,6 @@ export function Simulation({ input, onInput, method, setMethod, onReset }: {
         <NumberField name="vegetation_pct" value={input.vegetation_pct} onChange={update} />
         <p>C y CN se aplican al área restante. La cobertura vegetal y el área impermeable usan parámetros ilustrativos fijos.</p>
         {input.impervious_pct + input.vegetation_pct > 100 && <Notice warning>La impermeabilización y la cobertura vegetal deben sumar como máximo 100 %.</Notice>}
-        {method === 'rational' && input.area_km2 > .8 && <Notice warning>El área supera 0,8 km², tamaño orientativo para el método racional según FHWA HEC-22.</Notice>}
-        {method === 'rational' && input.duration_minutes < input.concentration_minutes && <Notice warning>La lluvia dura menos que el tiempo de concentración. El pico racional requiere que el evento movilice toda el área.</Notice>}
       </div>}
       <button type="button" className="button reset-button" onClick={onReset}>Restablecer parámetros</button>
     </div>
@@ -281,6 +281,13 @@ export function Precipitation({ rain, data, source, busy, error, band, setBand, 
 }
 
 export function Methodology({ result }: { result: Runoff | null }) {
+  const balances = [
+    { method: 'Racional', balance: result?.rational.water_balance },
+    { method: 'SCS-CN', balance: result?.scs_cn.water_balance },
+  ].flatMap(({ method, balance }) => balance ? [{
+    method, residual: balance.residual_m3, relative: balance.relative_error * 100,
+    status: balance.within_tolerance ? 'Dentro de tolerancia' : 'Fuera de tolerancia',
+  }] : [])
   return <section className="card">
     <CardHeader title="Memoria de cálculo" subtitle="Ecuaciones, supuestos y variables intermedias" icon={<BookOpen size={19} />} />
     <div className="panel-body methodology">
@@ -290,8 +297,12 @@ export function Methodology({ result }: { result: Runoff | null }) {
       <p className="formula">Qp = C · i · A / 3,6</p>
       <p>El caudal pico se expresa en m³/s para la intensidad <i>i</i> en mm/h y el área <i>A</i> en km². El coeficiente <i>C</i> es adimensional. La estimación de volumen usa una abstracción proporcional, <i>C · P</i>. La intensidad de diseño debe corresponder al tiempo de concentración.</p>
       <h3>Método SCS-CN</h3>
-      <p className="formula">S = 25&nbsp;400 / CN − 254 · Iₐ = 0,2 S · Q = (P − Iₐ)² / (P − Iₐ + S)</p>
-      <p><i>S</i>, <i>Iₐ</i>, <i>P</i> y <i>Q</i> se expresan en mm. Si <i>P</i> ≤ <i>Iₐ</i>, la escorrentía es cero. Las pérdidas agregan abstracciones y retención. El volumen equivale a <i>Q · A · 1&nbsp;000</i> en m³. El cálculo de pico requiere una hipótesis de transformación temporal.</p>
+      <p className="formula">S = 25&nbsp;400 / CN − 254 · Iₐ = λ S · Q = (P − Iₐ)² / (P − Iₐ + S)</p>
+      <p><i>S</i>, <i>Iₐ</i>, <i>P</i> y <i>Q</i> se expresan en mm. El valor inicial de λ es 0,20. Si <i>P</i> ≤ <i>Iₐ</i>, la escorrentía es cero. Las pérdidas agregan abstracciones y retención. El volumen equivale a <i>Q · A · 1&nbsp;000</i> en m³. El cálculo de pico requiere una hipótesis de transformación temporal.</p>
+      {balances.length > 0 && <>
+        <h3>Balance de agua del evento</h3>
+        <Table rows={balances} columns={[[ 'method', 'Método' ], ['residual', 'Residuo (m³)'], ['relative', 'Error relativo (%)'], ['status', 'Cierre numérico']]} />
+      </>}
       {result && <details className="calculation-detail"><summary>Resultados intermedios de la ejecución actual</summary><pre>{JSON.stringify(result, null, 2)}</pre></details>}
       <h3>Referencias</h3>
       <ul><li><a target="_blank" rel="noreferrer" href="https://www.nrcs.usda.gov/resources/guides-and-instructions/urban-hydrology-for-small-watersheds-tr-55">USDA SCS. Urban Hydrology for Small Watersheds, TR-55.</a></li>

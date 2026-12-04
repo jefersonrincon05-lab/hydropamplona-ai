@@ -83,7 +83,7 @@ En `tests/test_verificacion_independiente.py` (detalle en [08](08-casos-de-prueb
 
 ## 13.5 Licencia de los productos derivados
 
-El DTM y el drenaje de la cabecera derivan de la cartografía básica IGAC 1:1000 descargada de Colombia en Mapas. El IGAC adoptó en 2020 la licencia CC BY 4.0 para sus datos abiertos, y su procedimiento PC-GET-03 la cita. Sin embargo, no se encontró una ficha que lo confirme para este conjunto concreto: **[verificar la licencia en los metadatos del producto en Colombia en Mapas]**. Mientras tanto se publican solo productos derivados y recortados, con atribución en las etiquetas del GeoTIFF y en `docs/fuentes.md`. No se publicaron capas del PBOT 2015 ni datos prediales.
+El DTM y el drenaje de la cabecera derivan de la cartografía básica IGAC 1:1000 descargada de Colombia en Mapas. La ficha oficial de la cartografía 2025 de la cabecera identifica al IGAC como titular y declara la licencia CC BY 4.0. Los productos derivados y recortados incluyen la atribución en los metadatos del GeoTIFF y del GeoJSON. [Ficha ICDE](https://metadatos.icde.gov.co/geonetwork/srv/api/records/6429b9d8-1c8d-4861-a6ec-f2e5bb436195?language=all) · [Fuentes y licencias](../fuentes.md)
 
 ## 13.6 Siguientes pasos
 1. Resolver las mesetas con Barnes, Lehman y Mulla (2014b) en lugar de ε.

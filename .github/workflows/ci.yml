@@ -36,3 +36,4 @@ jobs:
           curl -fsS http://127.0.0.1:3300/ | grep -q 'HydroPamplona AI'
           curl -fsS -o /dev/null http://127.0.0.1:3300/data/pamplona.geojson
           curl -fsS -o /dev/null http://127.0.0.1:3300/api/terrain
+          curl -fsS -o /dev/null 'http://127.0.0.1:3300/api/terrain?fuente=cabecera'

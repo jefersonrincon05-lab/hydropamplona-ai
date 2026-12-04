@@ -4,9 +4,17 @@ El contenedor sirve React compilado y todas las rutas FastAPI bajo un dominio. L
 
 ## Render
 
-Crear un Blueprint desde el repositorio y la rama `main`. El archivo `render.yaml` solicita un Web Service Docker gratuito y comprueba `/api/health`. Render inyecta `PORT`. Para el modo local, el contenedor usa el puerto 3000 por defecto. El plan gratuito puede suspender el servicio inactivo y las operaciones ráster o de entrenamiento pueden tardar durante el arranque. No requiere claves de mapas ni conexión a una base de datos. Confirmar cuota vigente antes de cambiar a un plan pago.
+El [servicio público](https://hydropamplona-ai.onrender.com) usa un Blueprint de Render vinculado al [repositorio de GitHub](https://github.com/jefersonrincon05-lab/hydropamplona-ai). `render.yaml` configura un Web Service Docker gratuito, la rama `main`, el despliegue automático `checksPass` y la comprobación `/api/health`. Render inyecta `PORT`. El contenedor usa 3000 por defecto en local. En el plan gratuito, un servicio inactivo puede tardar en responder a la primera solicitud.
 
-Para validar un despliegue, abrir la URL asignada, comprobar `/api/health`, abrir la delimitación, ejecutar una simulación y descargar un archivo.
+## Integración y verificación de cambios aprobados
+
+1. Actualizar las referencias remotas y revisar las ramas y PR aprobados desde la última versión. Crear una rama de integración desde `origin/main` y conservar los commits originales de cada agente. Resolver solapamientos en esa rama y comprobar con `git merge-base --is-ancestor` que contiene ambas contribuciones.
+2. Ejecutar `python -m pytest -q`, `npm ci --prefix frontend` y `npm run build --prefix frontend`. Publicar la rama de integración y confirmar que GitHub Actions aprueba el commit candidato, incluida la comprobación de ambos terrenos en el contenedor con 512 MB.
+3. Publicar en `main` mediante avance rápido o un merge que conserve ambos historiales. Si `main` avanzó durante la revisión, incorporar su nueva punta y volver a verificar el resultado antes de publicarlo.
+4. En Render, comprobar que el repositorio de GitHub esté vinculado a `main` y que el despliegue automático espere a que pasen las comprobaciones. Confirmar que el evento está en estado `Live` y que su SHA coincide con el de `main`.
+5. Verificar la página pública, `/api/health`, el terreno municipal y el de la cabecera, un cálculo hidrológico con valor de referencia y su exportación. Registrar el enlace público, el SHA de Render y la ejecución de GitHub Actions.
+
+[Despliegues de Render](https://render.com/docs/deploys) · [Configuración del Blueprint](https://render.com/docs/blueprint-spec)
 
 ## Alternativas evaluadas
 

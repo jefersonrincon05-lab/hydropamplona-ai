@@ -18,6 +18,7 @@ import './styles.css'
 const defaultInput: RunoffInput = {
   intensity_mm_h: 45, duration_minutes: 60, precipitation_mm: 45, area_km2: 0.6,
   runoff_coefficient: 0.45, curve_number: 75, moisture: 'normal', concentration_minutes: 30, impervious_pct: 20, vegetation_pct: 30,
+  initial_abstraction_ratio: 0.2,
 }
 
 const nav = [
@@ -228,7 +229,6 @@ function App() {
       setTerrain(await api<TerrainResult>(file ? '/api/terrain' : `/api/terrain?fuente=${source}`, body))
       setTerrainFile(file ?? null)
       setTerrainSource(source)
-      setCatchment(null)
     } catch (error) { setTerrainError((error as Error).message) }
     finally { setTerrainBusy(false) }
   }
@@ -271,10 +271,10 @@ function App() {
   const map = <MapPanel
     boundary={boundary} urban={urban} basin={basin} thiessen={rain?.thiessen} isohyets={rain?.isohyets}
     flow={terrain?.flow_paths} stations={rainData?.stations ?? []} relief={relief} synthetic={synthetic} dark={dark}
-    overlay={overlay} dense={page === 'panel'} catalog={catalog} hydrography={hydrography} subzones={subzones} contours={terrainFile && contours ? terrain?.contours as Geography : officialContours} showContours={contours} terrainSurface={terrain?.surface as TerrainSurface | undefined}
+    overlay={overlay} dense={page === 'panel'} catalog={catalog} hydrography={hydrography} subzones={subzones} contours={(terrain?.contours as Geography | undefined) ?? officialContours} showContours={contours} terrainSurface={terrain?.surface as TerrainSurface | undefined}
     onOutletPick={page === 'territorio' && pickingOutlet ? pickOutlet : undefined}
     outlet={(page === 'territorio' ? outletCandidate : null) ?? catchment?.outlet}
-    basinLabel={catchment ? `Cuenca delimitada · D8 · ${terrainFile ? 'DEM cargado' : terrainSource === 'cabecera' ? 'DTM cabecera 4 m' : 'DSM municipio 30 m'}` : undefined}
+    basinLabel={catchment ? `Cuenca delimitada · D8 · ${catchment.dem.source === 'archivo' ? 'DEM cargado' : catchment.dem.source === 'cabecera' ? 'DTM cabecera 4 m' : 'DSM municipio 30 m'}` : undefined}
     runoffDifference={page === 'escenarios' ? runoffMap?.map : undefined} runoffMethod={method}
   />
   const kpis = [
@@ -331,6 +331,7 @@ function App() {
         {['panel', 'escorrentia', 'escenarios'].includes(page) && <>
           <div className="provenance"><span /><div>{hasMeasuredRain ? 'Lluvia estimada con datos importados · demás parámetros de escenario' : 'Escenario ilustrativo · parámetros editables'}</div></div>
           {runoffError && <Notice warning>{runoffError}</Notice>}
+          {value?.warnings?.map((warning) => <Notice key={warning} warning>{warning}</Notice>)}
         </>}
         {page === 'panel' && <>
           {kpiGrid}
