@@ -1,5 +1,7 @@
 # Metodología hidrológica
 
+La [metodología implementada](metodologia_hidrologica.md) y los [contratos de API](contratos_api.md) describen el motor de fase 1, el balance y la generación de escorrentía por intervalos.
+
 ## Área de estudio y precipitación
 
 La geometría de entrada es un Polygon o MultiPolygon válido en WGS 84 (longitud, latitud), con huecos válidos cuando corresponda. Se reproyecta a una azimutal equivalente de Lambert centrada en la geometría. Las áreas se calculan en metros cuadrados y se expresan en km². Esta proyección conserva área y aproxima las distancias en el área local. Para trabajo de ingeniería se requiere una delimitación de cuenca verificada.
@@ -12,7 +14,7 @@ La geometría de entrada es un Polygon o MultiPolygon válido en WGS 84 (longitu
 ## Métodos de escorrentía
 
 - Racional: \(Q_p=C i A/3.6\) con \(i\) en mm/h y \(A\) en km². El resultado es m³/s. Es una aproximación de pico para cuencas pequeñas y lluvia de diseño espacialmente uniforme. La aplicación señala cuando se alcanza el umbral orientativo de 0,8 km² citado en HEC-22. Utilizar una intensidad representativa del tiempo de concentración. Una duración inferior a ese tiempo invalida la hipótesis de contribución de toda la cuenca. La lámina \(CP\) se usa como aproximación de evento para estimar el volumen y \((1-C)P\) agrupa las pérdidas.
-- SCS-CN: \(S=25400/CN-254\) mm, \(I_a=0.2S\), \(P_e=0\) para \(P≤I_a\), y \(P_e=(P-I_a)^2/(P-I_a+S)\) en caso contrario. Para lluvia positiva por encima de \(I_a\), la retención posterior es \(P-I_a-P_e\). En otros casos, la abstracción efectiva es \(\min(P,I_a)\). El volumen (m³) es \(1000P_e A\). El balance se comprueba como lluvia = escorrentía + pérdidas. Las pérdidas incluyen abstracción y retención, y no identifican por separado una infiltración medida.
+- SCS-CN: \(S=25400/CN-254\) mm, \(I_a=\lambda S\) con λ inicial de 0,20, \(P_e=0\) para \(P≤I_a\), y \(P_e=(P-I_a)^2/(P-I_a+S)\) en caso contrario. La retención posterior se calcula con \(S(P-I_a)/(P-I_a+S)\) si \(P>I_a\). La abstracción efectiva es \(\min(P,I_a)\). El volumen (m³) es \(1000P_e A\). El balance informa el residuo entre lluvia, escorrentía y pérdidas calculadas. La abstracción y la retención son pérdidas conceptuales agrupadas. [Ecuaciones y balances](ecuaciones.md)
 - Pico condicional SCS: la aproximación de hidrograma unitario usa \(T_p=D/2+0.6T_c\) en horas y \(Q_p=0.208 A P_e/T_p\) en m³/s. Se requiere duración del bloque efectivo y tiempo de concentración suministrados. Usar la duración total de la tormenta como bloque efectivo es una aproximación. Sin esos datos solo se estima lámina y volumen.
 - Humedad antecedente: el CN en condición normal se ajusta con las ecuaciones empíricas de SWAT para condición seca o húmeda antes de estimar la retención. La clasificación se provee como dato de entrada.
 - Composición por área: las fracciones impermeable y vegetal reciben su propio C y CN; el resto recibe los valores base. Los parámetros precargados son didácticos y requieren selección sustentada en uso del suelo, grupo hidrológico, cobertura y condiciones locales. El CN compuesto es una simplificación. Para usos muy heterogéneos conviene calcular por subáreas.

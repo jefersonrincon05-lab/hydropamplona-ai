@@ -1,5 +1,7 @@
 # 8. Casos de prueba con resultados verificables
 
+Los ejercicios analíticos adicionales de fase 1 y su correspondencia con el motor están en [pruebas científicas](../pruebas_cientificas.md).
+
 Las pruebas automáticas están en [`tests/test_verificacion_independiente.py`](../../tests/test_verificacion_independiente.py). Cada valor se puede reproducir con calculadora.
 
 ## 8.1 Casos implementados (pasan en CI)

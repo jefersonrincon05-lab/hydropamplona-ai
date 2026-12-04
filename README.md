@@ -39,4 +39,6 @@ npm run build --prefix frontend
 - [Fuentes y atribuciones](docs/fuentes.md)
 - [Despliegue y alojamiento](docs/despliegue.md)
 - [Base científica y auditoría](docs/ciencia/README.md)
+- [Motor de fase 1, balance y exceso por intervalos](docs/metodologia_hidrologica.md)
+- [Contratos de API y pruebas científicas](docs/contratos_api.md)
 - [Instrucciones para agentes](AGENTS.md)
