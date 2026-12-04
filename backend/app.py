@@ -1,0 +1,282 @@
+"""Same-origin FastAPI application for HydroPamplona AI."""
+import json
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .exchange import import_stations, table_file
+from .science import precipitation, runoff
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "data"
+DIST = ROOT / "frontend" / "dist"
+app = FastAPI(title="HydroPamplona AI", version="0.1.0")
+
+
+@app.exception_handler(ValueError)
+async def invalid_input(_request, exc):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+@lru_cache(maxsize=1)
+def municipal_boundary():
+    path = DATA / "pamplona.geojson"
+    if not path.exists():
+        raise HTTPException(503, "La delimitación municipal todavía no está disponible.")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def basin_feature(basin):
+    if basin.get("type") == "FeatureCollection":
+        features = basin.get("features")
+        if not isinstance(features, list) or len(features) != 1 or not isinstance(features[0], dict):
+            raise ValueError("La delimitación debe tener un solo polígono o multipolígono.")
+        return features[0]
+    return basin
+
+
+DEMO_SCENARIO = {
+    "intensity_mm_h": 42,
+    "duration_minutes": 60,
+    "precipitation_mm": 42,
+    "area_km2": 0.6,
+    "runoff_coefficient": 0.45,
+    "curve_number": 76,
+    "moisture": "normal",
+    "concentration_minutes": 35,
+}
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/api/demo")
+@lru_cache(maxsize=1)
+def demo():
+    path = DATA / "pamplona-estaciones.geojson"
+    if not path.exists():
+        raise HTTPException(503, "El catálogo de estaciones del ejemplo no está disponible.")
+    catalog = json.loads(path.read_text(encoding="utf-8"))["features"]
+    stations = []
+    for index, (feature, depth) in enumerate(zip(catalog, (32, 55, 43)), 1):
+        longitude, latitude = feature["geometry"]["coordinates"]
+        stations.append({"id": f"Punto didáctico {index}", "longitude": longitude,
+                         "latitude": latitude, "precipitation_mm": depth})
+    return {
+        "stations": stations,
+        "scenario": DEMO_SCENARIO,
+        "provenance": "Lluvia sintética asignada a ubicaciones del catálogo IDEAM. Sin observaciones de campo.",
+    }
+
+
+class Station(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    id: str = Field(min_length=1, max_length=128)
+    longitude: float = Field(ge=-180, le=180)
+    latitude: float = Field(ge=-90, le=90)
+    precipitation_mm: float = Field(ge=0, le=100_000)
+
+
+class PrecipitationInput(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    basin: dict | None = None
+    stations: list[Station] = Field(min_length=1, max_length=150)
+    cell_size_m: float | None = Field(default=None, gt=0)
+    band_width_mm: float | None = Field(default=None, gt=0)
+    power: float = Field(default=2, gt=0, le=10)
+
+
+@app.post("/api/precipitation")
+def precipitation_api(request: PrecipitationInput):
+    return precipitation(
+        basin_feature(request.basin if request.basin is not None else municipal_boundary()),
+        [station.model_dump() for station in request.stations],
+        cell_size_m=request.cell_size_m,
+        band_width_mm=request.band_width_mm,
+        power=request.power,
+    )
+
+
+class RunoffInput(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    precipitation_mm: float = Field(ge=0, le=100_000)
+    intensity_mm_h: float = Field(ge=0, le=100_000)
+    area_km2: float = Field(gt=0, le=1_000_000)
+    runoff_coefficient: float = Field(ge=0, le=1)
+    curve_number: float = Field(ge=30, le=100)
+    moisture: Literal["dry", "normal", "wet"] = "normal"
+    concentration_minutes: float | None = Field(default=None, ge=0.001)
+    duration_minutes: float | None = Field(default=None, ge=0.001)
+    impervious_pct: float = Field(default=0, ge=0, le=100)
+    vegetation_pct: float = Field(default=0, ge=0, le=100)
+    vegetation_coefficient: float = Field(default=0.2, ge=0, le=1)
+    vegetation_curve_number: float = Field(default=61, ge=30, le=100)
+    impervious_coefficient: float = Field(default=0.9, ge=0, le=1)
+    impervious_curve_number: float = Field(default=98, ge=30, le=100)
+
+    @model_validator(mode="after")
+    def cover_limit(self):
+        if self.impervious_pct + self.vegetation_pct > 100:
+            raise ValueError("Impermeabilización y cobertura vegetal deben sumar como máximo 100 %.")
+        return self
+
+
+@app.post("/api/runoff")
+def runoff_api(request: RunoffInput):
+    impervious = request.impervious_pct / 100
+    vegetation = request.vegetation_pct / 100
+    remainder = max(0, 1 - impervious - vegetation)
+    coefficient = (remainder * request.runoff_coefficient
+                   + impervious * request.impervious_coefficient
+                   + vegetation * request.vegetation_coefficient)
+    curve_number = (remainder * request.curve_number
+                    + impervious * request.impervious_curve_number
+                    + vegetation * request.vegetation_curve_number)
+    # Preserve the valid endpoints when the weighted sum rounds by one ulp.
+    coefficient = min(1.0, max(0.0, coefficient))
+    curve_number = min(100.0, max(30.0, curve_number))
+    result = runoff(request.precipitation_mm, request.intensity_mm_h, request.area_km2,
+                    coefficient, curve_number, moisture=request.moisture,
+                    concentration_minutes=request.concentration_minutes,
+                    duration_minutes=request.duration_minutes)
+    return {**result, "composition": {"effective_coefficient": coefficient,
+                                      "effective_curve_number": curve_number,
+                                      "remainder_pct": remainder * 100}}
+
+
+def read_upload(file: UploadFile, limit: int) -> bytes:
+    try:
+        contents = file.file.read(limit + 1)
+    finally:
+        file.file.close()
+    if not contents:
+        raise ValueError("El archivo está vacío.")
+    if len(contents) > limit:
+        raise HTTPException(413, f"El archivo supera el límite de {limit // 1024**2} MiB.")
+    return contents
+
+
+@app.post("/api/stations")
+def stations_api(file: UploadFile = File()):
+    return import_stations(file.filename or "", read_upload(file, 8 * 1024**2))
+
+
+def attachment(content, content_type, suffix):
+    return Response(content, media_type=content_type,
+                    headers={"Content-Disposition": f'attachment; filename="hydropamplona.{suffix}"'})
+
+
+class ExportInput(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    title: str = Field(default="Resultados de simulación", max_length=250)
+    rows: list[dict[str, str | int | float | bool | None]] = Field(default_factory=list, max_length=5000)
+    geography: dict | None = None
+
+
+@app.post("/api/export/{file_format}")
+def export_api(file_format: Literal["csv", "xlsx", "pdf", "geojson", "gpkg"], request: ExportInput):
+    if file_format in ("geojson", "gpkg"):
+        collection = request.geography
+        if not collection or collection.get("type") != "FeatureCollection":
+            raise ValueError("El archivo geográfico requiere una colección de entidades GeoJSON.")
+        if file_format == "geojson":
+            return attachment(json.dumps(collection, ensure_ascii=False).encode("utf-8"),
+                              "application/geo+json", "geojson")
+        from .terrain import export_geopackage
+        return attachment(export_geopackage(collection), "application/geopackage+sqlite3", "gpkg")
+    if not request.rows:
+        raise ValueError("Se requiere al menos una fila de resultados.")
+    if file_format == "pdf" and len(request.rows) > 500:
+        raise ValueError("El informe PDF admite hasta 500 filas. Usa CSV o XLSX para reunir más filas.")
+    content, media_type = table_file(file_format, request.title, request.rows)
+    return attachment(content, media_type, file_format)
+
+
+@lru_cache(maxsize=1)
+def learning_result():
+    from .learning import evaluate_synthetic
+    return evaluate_synthetic()
+
+
+@app.get("/api/learning")
+def learning_api():
+    return learning_result()
+
+
+def default_dem():
+    path = DATA / "pamplona-dem.tif"
+    if not path.exists():
+        raise HTTPException(404, "El DEM integrado no está disponible. Carga un GeoTIFF.")
+    return path
+
+
+@lru_cache(maxsize=1)
+def default_analysis(contents):
+    from .terrain import analyze_dem
+    return analyze_dem(contents)
+
+
+@app.get("/api/terrain")
+def get_terrain():
+    contents = default_dem().read_bytes()
+    return default_analysis(contents)
+
+
+@app.post("/api/terrain")
+def custom_terrain(file: UploadFile = File()):
+    from .terrain import analyze_dem
+    return analyze_dem(read_upload(file, 32 * 1024**2))
+
+
+def terrain_file(contents, layer):
+    from .terrain import export_dem
+    return attachment(export_dem(contents, layer), "image/tiff", "tif")
+
+
+TerrainLayer = Literal["slope", "direction", "accumulation", "elevation"]
+
+
+@app.get("/api/terrain/{layer}")
+def get_terrain_export(layer: TerrainLayer):
+    return terrain_file(default_dem().read_bytes(), layer)
+
+
+@app.post("/api/terrain/{layer}")
+def post_terrain_export(layer: TerrainLayer, file: UploadFile = File()):
+    return terrain_file(read_upload(file, 32 * 1024**2), layer)
+
+
+PUBLIC_DATA = {
+    "pamplona.geojson", "pamplona-urbano.geojson", "pamplona-relieve.png",
+    "pamplona-dem.tif", "pamplona-cobertura.tif", "pamplona-cobertura.png",
+    "pamplona-metadatos.json", "pamplona-malla.json", "pamplona-curvas.geojson",
+    "pamplona-pendientes.png", "pamplona-estaciones.geojson",
+    "pamplona-hidrografia.geojson", "pamplona-subzonas.geojson",
+}
+
+
+@app.get("/data/{name}", include_in_schema=False)
+def get_data(name: str):
+    path = DATA / name
+    if name not in PUBLIC_DATA or not path.is_file():
+        raise HTTPException(404, "Capa no disponible.")
+    return FileResponse(path)
+
+
+if (DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
+
+
+@app.get("/", include_in_schema=False)
+def frontend():
+    index = DIST / "index.html"
+    if not index.exists():
+        raise HTTPException(503, "Compila el frontend con npm run build.")
+    return FileResponse(index)

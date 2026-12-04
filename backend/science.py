@@ -12,7 +12,7 @@ from statistics import fmean
 
 import numpy as np
 from pyproj import CRS, Transformer
-from shapely import force_2d, segmentize, union_all
+from shapely import force_2d, line_merge, orient_polygons, segmentize, union_all
 from shapely.errors import GEOSException
 from shapely.geometry import LineString, Polygon, mapping, shape
 from shapely.ops import transform
@@ -299,7 +299,7 @@ def _feature_collection(pieces, properties, inverse):
         "type": "FeatureCollection",
         "features": [
             {"type": "Feature",
-             "geometry": mapping(transform(inverse.transform, segmentize(geometry, 1_000))),
+             "geometry": mapping(orient_polygons(transform(inverse.transform, segmentize(geometry, 1_000)))),
              "properties": row}
             for geometry, row in zip(pieces, properties)
             if not geometry.is_empty
@@ -331,7 +331,7 @@ def precipitation(
         projected, depths, coordinates, cell_size_m, band_width_mm, idw_power
     )
     contours = [
-        union_all(_line_parts(lower.boundary.intersection(upper.boundary)))
+        line_merge(union_all(_line_parts(lower.boundary.intersection(upper.boundary))))
         for lower, upper in zip(isohyet_regions, isohyet_regions[1:])
     ]
     return {
