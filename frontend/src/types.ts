@@ -29,7 +29,9 @@ export interface RunoffResult {
   [key: string]: unknown
 }
 
-export type Runoff = Record<Method, RunoffResult>
+export type Runoff = Record<Method, RunoffResult> & {
+  composition?: { effective_coefficient: number; effective_curve_number: number; remainder_pct: number }
+}
 
 export interface Station {
   id: string

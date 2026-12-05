@@ -61,6 +61,11 @@ Para obtener alturas medidas haría falta un DSM fotogramétrico o LiDAR del IGA
 
 La red D8 es área contribuyente topográfica. **No es un modelo hidráulico ni muestra inundación.** El visor no anima agua ni lluvia en esta fase.
 
+### Simulación en el mapa 2D y animación de la red D8
+
+- **Mapa hidrológico (2D), «Simular lluvia en el mapa».** Usa el mismo motor que Ciudad 3D: exceso SCS-CN por cobertura calculado en el servidor (`/api/simulacion/lluvia`) y tránsito por depósitos lineales sobre la malla D8 de 8 m (`rainsim.ts`). La precipitación acumulada, la duración y la humedad previa salen del panel «Parámetros», y la simulación se recalcula cuando cambian. El método racional, su coeficiente C y el CN del panel no intervienen: cada celda usa el CN de su cobertura. El color es el caudal que pasa por cada celda, no una lámina de inundación. El simulador admite de 0,1 a 500 mm y de 5 a 1440 min; fuera de ese rango se recorta y se avisa.
+- **«Animar flujo» (relieve 3D y mapa 2D).** Partículas que recorren los tramos D8 encadenados (celda → receptora) en el sentido del drenaje. Su rapidez es constante e ilustrativa: no representa caudal, velocidad ni profundidad.
+
 ## 14.6 Limitaciones
 
 - Los techos son planos y las alturas, supuestas. La silueta urbana no es fiel en altura.

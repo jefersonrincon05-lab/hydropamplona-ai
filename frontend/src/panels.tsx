@@ -45,25 +45,72 @@ const fieldDetails = {
 } as const
 type NumericField = keyof typeof fieldDetails
 
-function NumberField({ name, value, onChange, range }: {
+const fieldNumbers = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 3, useGrouping: false })
+
+/** Acepta coma o punto decimal; devuelve NaN si el texto no es un número completo. */
+function parseNumber(text: string) {
+  const clean = text.trim().replace(/\s/g, '').replace(',', '.')
+  return /^-?(\d+\.?\d*|\.\d+)$/.test(clean) ? Number(clean) : NaN
+}
+
+function NumberField({ name, value, onChange, range, maxOverride, hint }: {
   name: NumericField; value: number; onChange: (name: NumericField, value: number) => void; range?: boolean
+  maxOverride?: number; hint?: string
 }) {
-  const { label, unit, min, max, step, ceiling } = fieldDetails[name]
+  const { label, unit, min, step, ceiling } = fieldDetails[name]
+  const max = maxOverride ?? fieldDetails[name].max
+  // Borrador de texto: permite borrar el campo, escribir con coma y pasar por valores intermedios.
+  const [draft, setDraft] = useState<string | null>(null)
+  const text = draft ?? fieldNumbers.format(value)
+  const parsed = parseNumber(text)
+  const problem = draft === null ? '' : Number.isNaN(parsed)
+    ? 'Escribe un número.'
+    : parsed < min || parsed > max ? `Debe estar entre ${fieldNumbers.format(min)} y ${fieldNumbers.format(max)}${unit ? ` ${unit}` : ''}.` : ''
+  function commit(textValue: string) {
+    const number = parseNumber(textValue)
+    if (!Number.isNaN(number) && number >= min && number <= max && number !== value) onChange(name, number)
+  }
+  function finish() {
+    const number = parseNumber(text)
+    if (!Number.isNaN(number)) {
+      const clamped = Math.min(max, Math.max(min, number))
+      if (clamped !== value) onChange(name, clamped)
+    }
+    setDraft(null)
+  }
+  function nudge(direction: number) {
+    const next = Math.min(max, Math.max(min, Number((value + direction * step).toFixed(3))))
+    setDraft(null)
+    if (next !== value) onChange(name, next)
+  }
+  const top = Math.min(fieldDetails[name].max, Math.max(value, ceiling))
   return <div className="number-field">
     <label htmlFor={name}>{label}</label>
-    <div className="input-wrap"><input id={name} type="number" min={min} max={max} step={step} value={value}
-      onChange={(event) => { if (event.target.value !== '') onChange(name, Number(event.target.value)) }} />
+    <div className={`input-wrap${problem ? ' input-invalid' : ''}`}><input id={name} type="text" inputMode="decimal" autoComplete="off"
+      value={text} aria-invalid={!!problem} aria-describedby={problem || hint ? `${name}-help` : undefined}
+      onFocus={(event) => event.target.select()}
+      onChange={(event) => { setDraft(event.target.value); commit(event.target.value) }}
+      onBlur={finish}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') { finish(); (event.target as HTMLInputElement).blur() }
+        else if (event.key === 'Escape') { setDraft(null); (event.target as HTMLInputElement).blur() }
+        else if (event.key === 'ArrowUp') { event.preventDefault(); nudge(event.shiftKey ? 10 : 1) }
+        else if (event.key === 'ArrowDown') { event.preventDefault(); nudge(event.shiftKey ? -10 : -1) }
+      }} />
       {unit && <span>{unit}</span>}</div>
-    {range && <input className="value-range" type="range" min={min} max={Math.max(value, ceiling)} step={step} value={value}
-      style={{ '--position': `${Math.max(0, Math.min(100, (value - min) / (Math.max(value, ceiling) - min) * 100))}%` } as React.CSSProperties}
-      onChange={(event) => onChange(name, Number(event.target.value))} aria-label={label} />}
+    {(problem || hint) && <small id={`${name}-help`} className={problem ? 'field-error' : 'field-hint'}>{problem || hint}</small>}
+    {range && <input className="value-range" type="range" min={min} max={top} step={step} value={Math.min(value, top)}
+      style={{ '--position': `${Math.max(0, Math.min(100, (value - min) / (top - min) * 100))}%` } as React.CSSProperties}
+      onChange={(event) => { setDraft(null); onChange(name, Math.min(max, Number(event.target.value))) }} aria-label={label} />}
   </div>
 }
 
-export function Simulation({ input, onInput, method, setMethod, onReset }: {
+export function Simulation({ input, onInput, method, setMethod, onReset, composition }: {
   input: RunoffInput; onInput: (input: RunoffInput) => void; method: Method; setMethod: (method: Method) => void; onReset: () => void
+  composition?: { effective_coefficient: number; effective_curve_number: number; remainder_pct: number }
 }) {
   const [showComposition, setComposition] = useState(false)
+  const remainder = Math.max(0, 100 - input.impervious_pct - input.vegetation_pct)
   function update(field: NumericField, value: number) {
     const next = { ...input, [field]: value }
     if (field === 'duration_minutes' || field === 'intensity_mm_h') {
@@ -95,12 +142,22 @@ export function Simulation({ input, onInput, method, setMethod, onReset }: {
         {showComposition ? 'Ocultar configuración del área' : 'Configurar área y cobertura'} <ArrowRight size={14} />
       </button>
       {showComposition && <div className="composition">
-        <NumberField name="area_km2" value={input.area_km2} onChange={update} />
-        <NumberField name="concentration_minutes" value={input.concentration_minutes} onChange={update} />
-        <NumberField name="impervious_pct" value={input.impervious_pct} onChange={update} />
-        <NumberField name="vegetation_pct" value={input.vegetation_pct} onChange={update} />
-        <p>C y CN se aplican al área restante. La cobertura vegetal y el área impermeable usan parámetros ilustrativos fijos.</p>
-        {input.impervious_pct + input.vegetation_pct > 100 && <Notice warning>La impermeabilización y la cobertura vegetal deben sumar como máximo 100 %.</Notice>}
+        <NumberField name="area_km2" value={input.area_km2} onChange={update} hint="Área sobre la que se calculan el caudal pico y el volumen." />
+        <NumberField name="concentration_minutes" value={input.concentration_minutes} onChange={update} hint="Tiempo que tarda en llegar a la salida el agua del punto más lejano." />
+        <NumberField name="impervious_pct" value={input.impervious_pct} onChange={update} range maxOverride={100 - input.vegetation_pct} />
+        <NumberField name="vegetation_pct" value={input.vegetation_pct} onChange={update} range maxOverride={100 - input.impervious_pct} />
+        <div className="composition-bar" aria-label={`Composición del área: ${format(input.impervious_pct, 0)} % impermeable, ${format(input.vegetation_pct, 0)} % vegetación, ${format(remainder, 0)} % resto`}>
+          <i style={{ width: `${input.impervious_pct}%`, background: '#8a8f98' }} />
+          <i style={{ width: `${input.vegetation_pct}%`, background: '#4f9d69' }} />
+          <i style={{ width: `${remainder}%`, background: '#c9b48a' }} />
+        </div>
+        <dl className="composition-legend">
+          <dt><i style={{ background: '#8a8f98' }} />Impermeable</dt><dd>{format(input.impervious_pct, 0)} % · C 0,90 · CN 98</dd>
+          <dt><i style={{ background: '#4f9d69' }} />Vegetación</dt><dd>{format(input.vegetation_pct, 0)} % · C 0,20 · CN 61</dd>
+          <dt><i style={{ background: '#c9b48a' }} />Resto del área</dt><dd>{format(remainder, 0)} % · {method === 'rational' ? `C ${format(input.runoff_coefficient, 2)}` : `CN ${format(input.curve_number, 0)}`} (arriba)</dd>
+          {composition && <><dt><b>Valor ponderado</b></dt><dd><b>{method === 'rational' ? `C = ${format(composition.effective_coefficient, 2)}` : `CN = ${format(composition.effective_curve_number, 1)}`}</b></dd></>}
+        </dl>
+        <p>El resultado usa el promedio ponderado por área de las tres partes. Los valores de C y CN de la superficie impermeable y de la vegetación son típicos de referencia y no se editan aquí.</p>
       </div>}
       <button type="button" className="button reset-button" onClick={onReset}>Restablecer parámetros</button>
     </div>
