@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { GeoJsonObject, Geography, Scene3D } from './types'
 import type { Coordinate } from './SpatialAnalysis'
+import { chainSegments, FlowWalkers } from './flowchain'
 
 export interface TerrainOverlays {
   flow?: Geography | null
@@ -226,11 +227,12 @@ export default function TerrainView({ scene, overlays = {}, caption }: {
 }) {
   const grid = useMemo(() => makeGrid(scene), [scene])
   const host = useRef<HTMLDivElement>(null)
-  const world = useRef<{ group: THREE.Group; layers: Partial<Record<LayerKey | 'outlet', THREE.Object3D>>; reset: () => void } | null>(null)
+  const world = useRef<{ group: THREE.Group; layers: Partial<Record<LayerKey | 'outlet', THREE.Object3D>>; reset: () => void; tick?: (dt: number) => void } | null>(null)
   const [exaggeration, setExaggeration] = useState(1)
   const [visible, setVisible] = useState<Record<LayerKey, boolean>>({ streams: true, flow: true, basin: true, buildings: true })
   const [failed, setFailed] = useState(false)
   const [ready, setReady] = useState(0)
+  const [animate, setAnimate] = useState(false)
 
   useEffect(() => {
     const element = host.current
@@ -287,7 +289,9 @@ export default function TerrainView({ scene, overlays = {}, caption }: {
     const observer = new ResizeObserver(resize)
     observer.observe(element)
     let frame = 0
+    const clock = new THREE.Clock()
     const loop = () => {
+      world.current?.tick?.(clock.getDelta())
       controls.update()
       renderer.render(view, camera)
       frame = requestAnimationFrame(loop)
@@ -335,6 +339,59 @@ export default function TerrainView({ scene, overlays = {}, caption }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [grid, ready, scene.network, overlays.streams, overlays.flow, overlays.basin, overlays.buildings, overlays.outlet])
 
+  // Partículas que recorren la red D8 encadenada: muestran el sentido del drenaje y la convergencia.
+  const flowSegments = useMemo(() => {
+    if (!grid) return null
+    if (scene.network?.segments_m.length) return scene.network.segments_m
+    const geo = grid.geo
+    if (!geo || !overlays.flow) return null
+    const out: number[] = []
+    for (const ring of rings(overlays.flow)) {
+      for (let k = 1; k < ring.length; k++) {
+        const [lon1, lat1] = ring[k - 1]
+        const [lon2, lat2] = ring[k]
+        out.push(geo[0] * lon1 + geo[1] * lat1 + geo[2], geo[3] * lon1 + geo[4] * lat1 + geo[5],
+          geo[0] * lon2 + geo[1] * lat2 + geo[2], geo[3] * lon2 + geo[4] * lat2 + geo[5])
+      }
+    }
+    return out.length ? out : null
+  }, [grid, scene.network, overlays.flow])
+
+  useEffect(() => {
+    const current = world.current
+    if (!current || !grid || !flowSegments || !animate) return
+    const chain = chainSegments(flowSegments, grid.spacing / 20)
+    const segments = chain.length.length
+    const count = Math.min(4000, Math.max(400, Math.round(segments * 0.6)))
+    const walkers = new FlowWalkers(chain, count, 5)
+    const lift = Math.max(0.5, grid.spacing * 0.08) * 3
+    const positions = new Float32Array(count * 3)
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    const points = new THREE.Points(geometry, new THREE.PointsMaterial({
+      color: 0xbff4ff, size: 3.5, sizeAttenuation: false, transparent: true, opacity: 0.95, depthWrite: false,
+    }))
+    points.frustumCulled = false
+    current.group.add(points)
+    const place = () => {
+      for (let p = 0; p < count; p++) {
+        const [x, y] = walkers.position(p)
+        const z = sample(grid, x, y)
+        positions[3 * p] = x - grid.centerX
+        positions[3 * p + 1] = (Number.isFinite(z) ? z - grid.minZ : 0) + lift
+        positions[3 * p + 2] = -(y - grid.centerY)
+      }
+      geometry.attributes.position.needsUpdate = true
+    }
+    place()
+    current.tick = (dt) => { walkers.step(dt); place() }
+    return () => {
+      current.tick = undefined
+      current.group.remove(points)
+      dispose(points)
+    }
+  }, [grid, ready, flowSegments, animate])
+
   // Con una red IGAC densa (1:25 000 del municipio) los cauces tapan la red D8: se ocultan al inicio.
   useEffect(() => {
     const dense = (overlays.streams?.features.length ?? 0) > 2000
@@ -368,6 +425,7 @@ export default function TerrainView({ scene, overlays = {}, caption }: {
             {[1, 1.5, 2, 3, 5].map((value) => <option key={value} value={value}>{String(value).replace('.', ',')}×</option>)}
           </select>
         </label>
+        {flowSegments && <button className="button button-small" type="button" aria-pressed={animate} onClick={() => setAnimate(!animate)}>{animate ? '❚❚ Pausar flujo' : '▶ Animar flujo'}</button>}
         <button className="button button-small" type="button" onClick={() => world.current?.reset()}>Restablecer vista</button>
       </div>
     </div>
@@ -393,5 +451,10 @@ export default function TerrainView({ scene, overlays = {}, caption }: {
       {overlays.buildings ? ' Las edificaciones se muestran solo como huellas: la cartografía IGAC no informa su altura.' : ''}
       {caption ? ` ${caption}` : ''}
     </p>
+    {flowSegments && <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+      «Animar flujo» mueve partículas por la red D8, celda a celda, en el sentido en que drena el terreno; donde se juntan los tramos se juntan las partículas.
+      Es una visualización de las direcciones de flujo calculadas: su rapidez es ilustrativa y no representa caudal, velocidad ni profundidad.
+      Para ver cuánta agua escurre con una lluvia dada, usa la simulación de lluvia-escorrentía en <a href="#ciudad">Ciudad 3D</a>.
+    </p>}
   </section>
 }

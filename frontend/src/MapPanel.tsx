@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
+import { chainSegments, FlowWalkers } from './flowchain'
+import { MapRainSim } from './MapRainSim'
 import { Compass, Layers3, Maximize, Minus, Plus, LocateFixed, Map, Play, Pause } from 'lucide-react'
-import type { GeoJsonObject, Geography, Method, Relief, Scene3D, Station, TerrainDem } from './types'
+import type { GeoJsonObject, Geography, Method, Moisture, Relief, Scene3D, Station, TerrainDem } from './types'
 import type { Coordinate } from './SpatialAnalysis'
 import { api, format, saveLocal } from './api'
 // three.js solo se descarga al abrir la vista 3D.
@@ -35,6 +37,7 @@ interface Props {
   onOutletPick?: (coordinate: Coordinate) => void
   outlet?: Coordinate | null
   basinLabel?: string
+  rainEvent?: { precipitation_mm: number; duration_minutes: number; moisture: Moisture }
 }
 
 interface Layers {
@@ -64,8 +67,10 @@ export default function MapPanel(props: Props) {
   const {
     boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dense,
     dark, overlay, catalog, contours, hydrography, subzones, showContours, terrainScene, terrainDem, onNeedTerrain,
-    runoffDifference, runoffMethod, onOutletPick, outlet, basinLabel = 'Cuenca importada',
+    runoffDifference, runoffMethod, onOutletPick, outlet, basinLabel = 'Cuenca importada', rainEvent,
   } = props
+  const [leaflet, setLeaflet] = useState<L.Map | null>(null)
+  const [rainActive, setRainActive] = useState(false)
   const container = useRef<HTMLDivElement>(null)
   const mapCard = useRef<HTMLElement>(null)
   const mapWindow = useRef<HTMLDivElement>(null)
@@ -95,9 +100,10 @@ export default function MapPanel(props: Props) {
     instance.attributionControl.setPrefix(false)
     L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(instance)
     map.current = instance
+    setLeaflet(instance)
     const resize = new ResizeObserver(() => instance.invalidateSize({ pan: false }))
     resize.observe(container.current)
-    return () => { resize.disconnect(); instance.remove(); map.current = null }
+    return () => { resize.disconnect(); instance.remove(); map.current = null; setLeaflet(null) }
   }, [])
 
   useEffect(() => {
@@ -256,28 +262,39 @@ export default function MapPanel(props: Props) {
   }, [boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dark, options, catalog, contours, hydrography, subzones, runoffDifference, differenceField, differenceMagnitude, outlet, onOutletPick])
 
   useEffect(() => {
-    if (!map.current || !flow || !options.flow || !animate) return
+    if (!map.current || !flow || !options.flow || !animate || mode !== '2d') return
+    // Los tramos D8 son de una celda: se encadenan para que cada punto recorra el cauce completo.
+    const flat: number[] = []
+    for (const feature of flow.features) {
+      if (feature.geometry.type !== 'LineString') continue
+      const coordinates = feature.geometry.coordinates
+      for (let k = 1; k < coordinates.length; k++) flat.push(...coordinates[k - 1].slice(0, 2), ...coordinates[k].slice(0, 2))
+    }
+    if (!flat.length) return
+    const chain = chainSegments(flat, 1e-7)
+    const count = Math.min(300, Math.max(60, Math.round(chain.length.length * 0.5)))
+    const walkers = new FlowWalkers(chain, count, 3, 15)
     const marks = L.layerGroup().addTo(map.current)
-    const steps = flow.features.filter((feature) => feature.geometry.type === 'LineString').slice(0, 100).flatMap((feature, index) => {
-      if (feature.geometry.type !== 'LineString') return []
-      const [start, end] = feature.geometry.coordinates
-      if (!start || !end) return []
-      const marker = L.circleMarker([start[1], start[0]], {
-        radius: 2.4, color: '#0385c5', fillColor: '#60d5ff', fillOpacity: 1, weight: 1, interactive: false,
+    const markers = Array.from({ length: count }, (_, p) => {
+      const [lon, lat] = walkers.position(p)
+      return L.circleMarker([lat, lon], {
+        radius: 3, color: '#0385c5', fillColor: '#60d5ff', fillOpacity: 1, weight: 1, interactive: false,
       }).addTo(marks)
-      return [{ start, end, marker, offset: (index % 41) / 41 }]
     })
     let frame: number
+    let last = performance.now()
     function draw(time: number) {
-      for (const { start, end, marker, offset } of steps) {
-        const phase = (time / 1650 + offset) % 1
-        marker.setLatLng([start[1] + (end[1] - start[1]) * phase, start[0] + (end[0] - start[0]) * phase])
-      }
+      walkers.step((time - last) / 1000)
+      last = time
+      markers.forEach((marker, p) => {
+        const [lon, lat] = walkers.position(p)
+        marker.setLatLng([lat, lon])
+      })
       frame = requestAnimationFrame(draw)
     }
     frame = requestAnimationFrame(draw)
     return () => { cancelAnimationFrame(frame); marks.remove() }
-  }, [flow, animate, options.flow])
+  }, [flow, animate, options.flow, mode])
 
   useEffect(() => {
     if (mode === '3d' && !terrainScene) onNeedTerrain?.()
@@ -418,7 +435,10 @@ export default function MapPanel(props: Props) {
         </div>}
         {baseError && <div className="map-unavailable">Capas locales · mapa base no disponible</div>}
       </div>
-      {flow && <div className="map-foot"><button className="button button-small" type="button" onClick={() => setAnimate(!animate)}>{animate ? <Pause size={14} /> : <Play size={14} />}{animate ? 'Pausar' : 'Animar flujo'}</button><span>Trayectorias D8 calculadas. El movimiento de los puntos es ilustrativo y no representa velocidad ni profundidad.</span></div>}
+      {rainEvent && mode === '2d' && <MapRainSim map={leaflet} precipitation={rainEvent.precipitation_mm} duration={rainEvent.duration_minutes} moisture={rainEvent.moisture} method={runoffMethod ?? 'rational'} active={rainActive} onActive={setRainActive} />}
+      {flow && mode === '2d' && <div className="map-foot"><button className="button button-small" type="button" disabled={!options.flow} onClick={() => setAnimate(!animate)}>{animate ? <Pause size={14} /> : <Play size={14} />}{animate ? 'Pausar' : 'Animar flujo'}</button><span>{options.flow
+        ? <>Los puntos recorren los tramos D8 de mayor área contribuyente, en el sentido en que drena el terreno. Su rapidez es ilustrativa: no es caudal, velocidad ni profundidad. La simulación de lluvia-escorrentía está en <a href="#ciudad">Ciudad 3D</a>.</>
+        : 'Activa la capa «Trayectorias D8» para animar el flujo.'}</span></div>}
     </section>
   )
 }

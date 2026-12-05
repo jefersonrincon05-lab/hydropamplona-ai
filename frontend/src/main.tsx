@@ -283,7 +283,7 @@ function App() {
   const settings = <Simulation input={input} onInput={(next) => {
     if (next.precipitation_mm !== input.precipitation_mm) setHasMeasuredRain(false)
     setInput(next)
-  }} method={method} setMethod={setMethod} onReset={reset} />
+  }} method={method} setMethod={setMethod} onReset={reset} composition={result?.composition} />
   const map = <MapPanel
     boundary={boundary} urban={urban} basin={basin} thiessen={rain?.thiessen} isohyets={rain?.isohyets}
     flow={terrain?.flow_paths} stations={rainData?.stations ?? []} relief={relief} synthetic={synthetic} dark={dark}
@@ -292,6 +292,7 @@ function App() {
     outlet={(page === 'territorio' ? outletCandidate : null) ?? catchment?.outlet}
     basinLabel={catchment ? `Cuenca delimitada · D8 · ${catchment.dem.source === 'archivo' ? 'DEM cargado' : catchment.dem.source === 'cabecera' ? 'DTM cabecera 4 m' : 'DSM municipio 30 m'}` : undefined}
     runoffDifference={page === 'escenarios' ? runoffMap?.map : undefined} runoffMethod={method}
+    rainEvent={input}
   />
   const kpis = [
     { icon: CloudRain, label: 'Precipitación', value: format(input.precipitation_mm), unit: 'mm', tag: `${format(input.intensity_mm_h)} mm/h · ${format(input.duration_minutes)} min`, color: 'sky' },
