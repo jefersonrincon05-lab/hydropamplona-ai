@@ -2,7 +2,8 @@
 import { useState, type ReactNode } from 'react'
 import { CloudRain, Link2, Mountain, RotateCcw, Settings2, Sigma, Unlink2 } from 'lucide-react'
 import { NumericField } from './fields'
-import type { Method, Moisture, Runoff, RunoffInput } from './types'
+import { StormDistribution, TcEstimator } from './FloodPanel'
+import type { DesignStormSettings, Method, Moisture, Runoff, RunoffInput } from './types'
 
 const fmt = (value: number, digits = 1) => new Intl.NumberFormat('es-CO', { maximumFractionDigits: digits }).format(value)
 
@@ -43,12 +44,13 @@ function Section({ index, icon, title, aside, children }: { index: number; icon:
   </fieldset>
 }
 
-export function Simulation({ input, onInput, method, setMethod, onReset, result }: {
+export function Simulation({ input, onInput, method, setMethod, onReset, result, design, setDesign }: {
   input: RunoffInput; onInput: (input: RunoffInput) => void; method: Method; setMethod: (method: Method) => void
-  onReset: () => void; result?: Runoff | null
+  onReset: () => void; result?: Runoff | null; design: DesignStormSettings; setDesign: (value: DesignStormSettings) => void
 }) {
+  const idfMode = design.mode === 'idf'
   const expected = Number((input.intensity_mm_h * input.duration_minutes / 60).toFixed(2))
-  const linked = Math.abs(input.precipitation_mm - expected) <= Math.max(0.02, expected * 0.005)
+  const linked = idfMode || Math.abs(input.precipitation_mm - expected) <= Math.max(0.02, expected * 0.005)
   const remainder = Math.max(0, 100 - input.impervious_pct - input.vegetation_pct)
   const composition = result?.composition
   const [showCover, setShowCover] = useState(true)
@@ -73,22 +75,24 @@ export function Simulation({ input, onInput, method, setMethod, onReset, result 
     </div>
     <div className="params-body">
       <Section index={1} icon={<CloudRain size={15} />} title="Tormenta de diseño">
-        <DesignStorm intensity={input.intensity_mm_h} duration={input.duration_minutes} tc={input.concentration_minutes} />
-        <NumericField id="intensity_mm_h" label="Intensidad" unit="mm/h" value={input.intensity_mm_h} min={0} max={500} step={1} slider sliderMax={150}
+        {!idfMode && <DesignStorm intensity={input.intensity_mm_h} duration={input.duration_minutes} tc={input.concentration_minutes} />}
+        <StormDistribution design={design} setDesign={setDesign} />
+        <NumericField id="intensity_mm_h" label={idfMode ? 'Intensidad de diseño i(Tc)' : 'Intensidad'} readOnly={idfMode} unit="mm/h" value={input.intensity_mm_h} min={0} max={500} step={1} slider sliderMax={150}
           onChange={(value) => set('intensity_mm_h', value)}
-          presets={[{ label: '12', value: 12 }, { label: '28', value: 28 }, { label: '45', value: 45 }, { label: '70', value: 70 }, { label: '115', value: 115 }]}
+          presets={idfMode ? undefined : [{ label: '12', value: 12 }, { label: '28', value: 28 }, { label: '45', value: 45 }, { label: '70', value: 70 }, { label: '115', value: 115 }]}
+          hint={idfMode ? 'Calculada con la IDF para una duración igual a Tc, como exige el método racional.' : undefined}
           warning={input.intensity_mm_h > 150 ? 'Intensidad muy alta: verifícala con una curva IDF de estación IDEAM.' : undefined} />
         <NumericField id="duration_minutes" label="Duración" unit="min" value={input.duration_minutes} min={0} positive max={1440} step={1} slider sliderMax={240}
           onChange={(value) => set('duration_minutes', value)}
           presets={[{ label: '15', value: 15 }, { label: '30', value: 30 }, { label: '60', value: 60 }, { label: '120', value: 120 }, { label: '180', value: 180 }]}
           hint="Debe ser mayor que 0: con duración nula no hay evento." />
-        <NumericField id="precipitation_mm" label="Precipitación acumulada" unit="mm" value={input.precipitation_mm} min={0} max={3000} step={0.1}
+        <NumericField id="precipitation_mm" label="Precipitación acumulada" readOnly={idfMode} unit="mm" value={input.precipitation_mm} min={0} max={3000} step={0.1}
           onChange={(value) => onInput({ ...input, precipitation_mm: value })}
-          adornment={linked
+          adornment={idfMode ? <span className="chip chip-ok">IDF · D</span> : linked
             ? <span className="chip chip-ok" title="P = i · D"><Link2 size={12} /> P = i·D</span>
             : <button type="button" className="chip chip-warn" title="Volver a calcular P = i · D" onClick={() => onInput({ ...input, precipitation_mm: expected })}><Unlink2 size={12} /> Vincular</button>}
           warning={linked ? undefined : `P no coincide con i·D = ${fmt(expected, 2)} mm. La intensidad media equivalente sería ${fmt(implied)} mm/h; el pico racional usa la intensidad escrita.`}
-          hint={linked ? 'Se calcula con la intensidad y la duración; puedes escribir un acumulado medido.' : undefined} />
+          hint={idfMode ? 'Lámina de la tormenta: i(D) · D con la curva IDF.' : linked ? 'Se calcula con la intensidad y la duración; puedes escribir un acumulado medido.' : undefined} />
       </Section>
 
       <Section index={2} icon={<Mountain size={15} />} title="Cuenca">
@@ -100,6 +104,7 @@ export function Simulation({ input, onInput, method, setMethod, onReset, result 
           onChange={(value) => set('concentration_minutes', value)}
           warning={rationalShort ? 'La lluvia dura menos que el Tc: no toda la cuenca aporta a la vez y el pico racional se sobrestima.' : undefined}
           hint="Tiempo que tarda el agua del punto más lejano en llegar a la salida." />
+        <TcEstimator curveNumber={result?.composition?.effective_curve_number ?? input.curve_number} current={input.concentration_minutes} onUse={(value) => set('concentration_minutes', Math.max(1, value))} />
         <button type="button" className="text-button" aria-expanded={showCover} onClick={() => setShowCover(!showCover)}>{showCover ? 'Ocultar coberturas' : 'Coberturas del área'}</button>
         {showCover && <div className="cover">
           <NumericField id="impervious_pct" label="Impermeable" unit="%" compact value={input.impervious_pct} min={0} max={100 - input.vegetation_pct} step={1} slider sliderMax={100}

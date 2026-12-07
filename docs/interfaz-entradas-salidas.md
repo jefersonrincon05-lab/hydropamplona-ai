@@ -78,3 +78,16 @@ El Excel añade las hojas «Parámetros» y «Resultados» a la tabla selecciona
 ## Verificación de los cálculos
 
 `tests/test_verificacion_resultados.py` compara la respuesta de la API con casos resueltos a mano: racional, SCS-CN, abstracción inicial, ponderación de coberturas, tiempo al pico, conservación del volumen del hidrograma triangular (tb = 2,67·tp), cierre del balance, indicadores derivados de la interfaz (P = i·D, L/s·ha) y valores finitos en los extremos de cada campo.
+
+## Hidrograma de crecida y tormenta de diseño
+
+- **Tormenta de diseño (sección 1 del panel)**: bloque uniforme o bloques alternos IDF.
+  En modo IDF, la intensidad y la precipitación quedan en solo lectura y se calculan
+  como i(Tc) y P = i(D)·D/60. Los coeficientes IDF por defecto son de ejemplo y no
+  corresponden a ninguna estación.
+- **Estimador de Tc**: Kirpich, Témez, California y NRCS. Tiene botones para usar un
+  método o la media.
+- **Respuesta hidrológica**: hietograma invertido (lluvia y exceso) e hidrograma por
+  convolución del hidrograma unitario NRCS, con el pico racional como referencia.
+- Detalle científico en `docs/ciencia/16-hidrograma-de-crecida.md`.
+- El informe PDF agrega la sección 5.3 y el Excel agrega la hoja «Hidrograma».

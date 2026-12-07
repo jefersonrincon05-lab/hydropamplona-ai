@@ -394,6 +394,7 @@ export default function MapPanel(props: Props) {
             <TerrainView
               scene={(terrainScene ?? localSurface)!}
               overlays={{ flow, streams: scene3d.streams, basin, buildings: scene3d.buildings, outlet }}
+              rainIntensity={rainEvent ? rainEvent.precipitation_mm / Math.max(rainEvent.duration_minutes, 1) * 60 : undefined}
               caption={terrainDem?.description ?? (terrainScene ? 'DEM cargado por el usuario.' : 'Vista previa: cargando el terreno procesado con la red D8…')}
             />
           </Suspense>

@@ -31,12 +31,14 @@ interface Grid {
 type Ring = [number, number][]
 type LayerKey = 'streams' | 'flow' | 'basin' | 'buildings'
 
-const heightColors = [[20, 81, 112], [30, 139, 135], [146, 182, 128], [231, 219, 172]]
+// Hipsometría sobria: fondo de valle verde, laderas verde gris, cumbres claras.
+const heightColors = [[58, 104, 82], [104, 146, 104], [156, 172, 136], [196, 196, 178], [240, 240, 232]]
+const SKY = 0xe4eaea
 const layerStyle: Record<LayerKey, { color: string; label: string }> = {
-  streams: { color: '#9eeeff', label: 'Cauces IGAC' },
-  flow: { color: '#2f6bff', label: 'Red D8' },
-  basin: { color: '#ff8a3d', label: 'Cuenca' },
-  buildings: { color: '#f4f1ea', label: 'Huellas de edificaciones' },
+  streams: { color: '#5fb8d6', label: 'Cauces IGAC' },
+  flow: { color: '#1f7fa2', label: 'Red D8' },
+  basin: { color: '#c0582b', label: 'Cuenca' },
+  buildings: { color: '#3c4a45', label: 'Huellas de edificaciones' },
 }
 const numbers = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 })
 
@@ -126,8 +128,9 @@ function terrainMesh(grid: Grid) {
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
-  const material = new THREE.MeshLambertMaterial({
-    vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true, side: THREE.DoubleSide, roughness: 0.92, metalness: 0,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
   })
   return new THREE.Mesh(geometry, material)
 }
@@ -194,7 +197,7 @@ function networkLines(grid: Grid, segments: number[], lift: number) {
   if (!vertices.length) return null
   const buffer = new THREE.BufferGeometry()
   buffer.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
-  return new THREE.LineSegments(buffer, new THREE.LineBasicMaterial({ color: layerStyle.flow.color }))
+  return new THREE.LineSegments(buffer, new THREE.LineBasicMaterial({ color: layerStyle.flow.color, transparent: true }))
 }
 
 function outletMarker(grid: Grid, outlet: Coordinate | null | undefined) {
@@ -222,17 +225,24 @@ function dispose(object: THREE.Object3D) {
   })
 }
 
-export default function TerrainView({ scene, overlays = {}, caption }: {
+export default function TerrainView({ scene, overlays = {}, caption, rainIntensity = 45 }: {
   scene: Scene3D; overlays?: TerrainOverlays; caption?: string
+  /** Intensidad del evento del panel (mm/h): solo regula la densidad ilustrativa de la lluvia. */
+  rainIntensity?: number
 }) {
   const grid = useMemo(() => makeGrid(scene), [scene])
   const host = useRef<HTMLDivElement>(null)
-  const world = useRef<{ group: THREE.Group; layers: Partial<Record<LayerKey | 'outlet', THREE.Object3D>>; reset: () => void; tick?: (dt: number) => void } | null>(null)
+  const world = useRef<{
+    group: THREE.Group; layers: Partial<Record<LayerKey | 'outlet', THREE.Object3D>>; reset: () => void
+    ticks: Map<string, (dt: number) => void>; controls: OrbitControls
+  } | null>(null)
   const [exaggeration, setExaggeration] = useState(1)
   const [visible, setVisible] = useState<Record<LayerKey, boolean>>({ streams: true, flow: true, basin: true, buildings: true })
   const [failed, setFailed] = useState(false)
   const [ready, setReady] = useState(0)
-  const [animate, setAnimate] = useState(false)
+  const [animate, setAnimate] = useState(true)
+  const [raining, setRaining] = useState(true)
+  const [spin, setSpin] = useState(false)
 
   useEffect(() => {
     const element = host.current
@@ -245,15 +255,19 @@ export default function TerrainView({ scene, overlays = {}, caption }: {
       return
     }
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
-    renderer.setClearColor(0x0d2a38)
+    renderer.setClearColor(SKY)
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.toneMappingExposure = 1.05
     element.appendChild(renderer.domElement)
     renderer.domElement.setAttribute('aria-label', `Relieve 3D. Elevaciones de ${numbers.format(grid.minZ)} a ${numbers.format(grid.maxZ)} m.`)
     renderer.domElement.tabIndex = 0
 
     const view = new THREE.Scene()
+    view.background = new THREE.Color(SKY)
+    view.fog = new THREE.Fog(SKY, grid.size * 0.9, grid.size * 3.2)
     const camera = new THREE.PerspectiveCamera(35, 1, grid.size / 1000, grid.size * 20)
-    view.add(new THREE.HemisphereLight(0xffffff, 0x1d2a33, 0.9))
-    const sun = new THREE.DirectionalLight(0xffffff, 1.9)
+    view.add(new THREE.HemisphereLight(0xf4f8ff, 0x3a4a3c, 1.1))
+    const sun = new THREE.DirectionalLight(0xfff4e2, 2.4)
     // Luz desde el noroeste con 45° de altura, como el sombreado cartográfico habitual.
     sun.position.set(-1, Math.SQRT2, -1).multiplyScalar(grid.size)
     view.add(sun)
@@ -266,13 +280,27 @@ export default function TerrainView({ scene, overlays = {}, caption }: {
     controls.maxPolarAngle = Math.PI * 0.48
     controls.minDistance = grid.size * 0.05
     controls.maxDistance = grid.size * 4
+    controls.autoRotateSpeed = 0.6
+    // Vuelo de cámara suave hasta la vista inicial (y al restablecer).
+    let flight: { from: THREE.Vector3; to: THREE.Vector3; t: number } | null = null
+    const home = () => new THREE.Vector3(-grid.size * 0.32, grid.size * 0.5, grid.size * 0.68)
     const reset = () => {
       controls.target.set(0, (grid.maxZ - grid.minZ) / 2 * group.scale.y, 0)
-      camera.position.set(-grid.size * 0.32, grid.size * 0.5, grid.size * 0.68)
-      controls.update()
+      flight = { from: camera.position.clone(), to: home(), t: 0 }
     }
+    camera.position.copy(home()).multiplyScalar(2.1).setY(grid.size * 1.6)
     reset()
-    world.current = { group, layers: {}, reset }
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const ticks = new Map<string, (dt: number) => void>()
+    ticks.set('camera', (dt) => {
+      if (!flight) return
+      flight.t = reduced ? 1 : Math.min(1, flight.t + dt / 1.8)
+      const e = 1 - (1 - flight.t) ** 3
+      camera.position.lerpVectors(flight.from, flight.to, e)
+      if (flight.t >= 1) flight = null
+    })
+    controls.addEventListener('start', () => { flight = null })
+    world.current = { group, layers: {}, reset, ticks, controls }
     setReady((value) => value + 1)
 
     const resize = () => {
@@ -291,7 +319,8 @@ export default function TerrainView({ scene, overlays = {}, caption }: {
     let frame = 0
     const clock = new THREE.Clock()
     const loop = () => {
-      world.current?.tick?.(clock.getDelta())
+      const dt = Math.min(clock.getDelta(), 0.05)
+      world.current?.ticks.forEach((tick) => tick(dt))
       controls.update()
       renderer.render(view, camera)
       frame = requestAnimationFrame(loop)
@@ -357,40 +386,135 @@ export default function TerrainView({ scene, overlays = {}, caption }: {
     return out.length ? out : null
   }, [grid, scene.network, overlays.flow])
 
+  // Estelas que recorren la red D8 encadenada. El color y el grosor aparente crecen con el número
+  // de tramos que drenan por cada tramo (área aportante): así se ve cómo converge el drenaje.
   useEffect(() => {
     const current = world.current
     if (!current || !grid || !flowSegments || !animate) return
     const chain = chainSegments(flowSegments, grid.spacing / 20)
     const segments = chain.length.length
-    const count = Math.min(4000, Math.max(400, Math.round(segments * 0.6)))
-    const walkers = new FlowWalkers(chain, count, 5)
+    const count = Math.min(3200, Math.max(500, Math.round(segments * 0.7)))
+    const walkers = new FlowWalkers(chain, count, 14, 10)
+    const trail = 16
     const lift = Math.max(0.5, grid.spacing * 0.08) * 3
-    const positions = new Float32Array(count * 3)
+    const history = new Float32Array(count * trail * 3)
+    const positions = new Float32Array(count * (trail - 1) * 2 * 3)
+    const colors = new Float32Array(count * (trail - 1) * 2 * 4)
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    const points = new THREE.Points(geometry, new THREE.PointsMaterial({
-      color: 0xbff4ff, size: 3.5, sizeAttenuation: false, transparent: true, opacity: 0.95, depthWrite: false,
-    }))
-    points.frustumCulled = false
-    current.group.add(points)
-    const place = () => {
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4))
+    const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }))
+    lines.frustumCulled = false
+    lines.renderOrder = 3
+    current.group.add(lines)
+    // Cabeza de cada estela: un punto que marca la posición actual del agua.
+    const heads = new Float32Array(count * 3)
+    const headGeometry = new THREE.BufferGeometry()
+    headGeometry.setAttribute('position', new THREE.BufferAttribute(heads, 3))
+    const headPoints = new THREE.Points(headGeometry, new THREE.PointsMaterial({ color: 0x0b5f86, size: 2.6, sizeAttenuation: false, transparent: true, opacity: 0.9, depthWrite: false }))
+    headPoints.frustumCulled = false
+    lines.add(headPoints)
+    const low = new THREE.Color('#2a8db5'), high = new THREE.Color('#05304a'), mix = new THREE.Color()
+    const world3 = (p: number, out: Float32Array, offset: number) => {
+      const [x, y] = walkers.position(p)
+      const z = sample(grid, x, y)
+      out[offset] = x - grid.centerX
+      out[offset + 1] = (Number.isFinite(z) ? z - grid.minZ : 0) + lift
+      out[offset + 2] = -(y - grid.centerY)
+    }
+    const write = () => {
       for (let p = 0; p < count; p++) {
-        const [x, y] = walkers.position(p)
-        const z = sample(grid, x, y)
-        positions[3 * p] = x - grid.centerX
-        positions[3 * p + 1] = (Number.isFinite(z) ? z - grid.minZ : 0) + lift
-        positions[3 * p + 2] = -(y - grid.centerY)
+        const base = p * trail * 3
+        if (walkers.born[p]) {
+          world3(p, history, base)
+          for (let k = 1; k < trail; k++) history.copyWithin(base + k * 3, base, base + 3)
+          walkers.born[p] = 0
+        } else {
+          history.copyWithin(base + 3, base, base + (trail - 1) * 3)
+          world3(p, history, base)
+        }
+        const strength = walkers.strength(p)
+        mix.copy(low).lerp(high, strength)
+        for (let k = 0; k < trail - 1; k++) {
+          const v = (p * (trail - 1) + k) * 2
+          positions.set(history.subarray(base + k * 3, base + k * 3 + 3), v * 3)
+          positions.set(history.subarray(base + (k + 1) * 3, base + (k + 1) * 3 + 3), (v + 1) * 3)
+          const a0 = (1 - k / (trail - 1)) * (0.55 + 0.45 * strength)
+          const a1 = (1 - (k + 1) / (trail - 1)) * (0.55 + 0.45 * strength)
+          colors.set([mix.r, mix.g, mix.b, a0], v * 4)
+          colors.set([mix.r, mix.g, mix.b, a1], (v + 1) * 4)
+        }
+      }
+      for (let p = 0; p < count; p++) heads.set(history.subarray(p * trail * 3, p * trail * 3 + 3), p * 3)
+      headGeometry.attributes.position.needsUpdate = true
+      geometry.attributes.position.needsUpdate = true
+      geometry.attributes.color.needsUpdate = true
+    }
+    write()
+    current.ticks.set('flow', (dt) => { walkers.step(dt); write() })
+    return () => {
+      current.ticks.delete('flow')
+      current.group.remove(lines)
+      dispose(lines)
+    }
+  }, [grid, ready, flowSegments, animate])
+
+  // Lluvia ilustrativa: gotas que caen sobre la malla; la densidad sigue la intensidad del panel.
+  useEffect(() => {
+    const current = world.current
+    if (!current || !grid || !raining) return
+    const intensity = Math.max(0, rainIntensity)
+    const count = Math.round(Math.min(6000, 300 + intensity * 40))
+    if (intensity <= 0) return
+    const half = grid.size / 2
+    const top = (grid.maxZ - grid.minZ) * 1.6 + grid.size * 0.12
+    const length = grid.size * 0.012
+    const drops = new Float32Array(count * 3)
+    const positions = new Float32Array(count * 6)
+    const fall = new Float32Array(count)
+    const spawn = (i: number, anywhere: boolean) => {
+      drops[i * 3] = (Math.random() * 2 - 1) * half
+      drops[i * 3 + 2] = (Math.random() * 2 - 1) * half
+      drops[i * 3 + 1] = anywhere ? Math.random() * top : top
+      fall[i] = grid.size * (0.18 + Math.random() * 0.08)
+    }
+    for (let i = 0; i < count; i++) spawn(i, true)
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    const rain = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0x6f93a6, transparent: true, opacity: 0.45, depthWrite: false }))
+    rain.frustumCulled = false
+    current.group.add(rain)
+    const scaleY = () => current.group.scale.y || 1
+    const tick = (dt: number) => {
+      const sy = scaleY()
+      for (let i = 0; i < count; i++) {
+        drops[i * 3 + 1] -= fall[i] * dt / sy
+        const x = drops[i * 3], z = drops[i * 3 + 2]
+        const ground = sample(grid, x + grid.centerX, -z + grid.centerY)
+        const floor = Number.isFinite(ground) ? ground - grid.minZ : 0
+        if (drops[i * 3 + 1] < floor) spawn(i, false)
+        const y = drops[i * 3 + 1]
+        positions.set([x, y, z, x, y + length / sy, z], i * 6)
       }
       geometry.attributes.position.needsUpdate = true
     }
-    place()
-    current.tick = (dt) => { walkers.step(dt); place() }
+    tick(0)
+    current.ticks.set('rain', tick)
     return () => {
-      current.tick = undefined
-      current.group.remove(points)
-      dispose(points)
+      current.ticks.delete('rain')
+      current.group.remove(rain)
+      dispose(rain)
     }
-  }, [grid, ready, flowSegments, animate])
+  }, [grid, ready, raining, rainIntensity])
+
+  useEffect(() => { if (world.current) world.current.controls.autoRotate = spin }, [spin, ready])
+
+  // Con el drenaje animado, la red estática queda tenue para que se lean las estelas.
+  useEffect(() => {
+    const layer = world.current?.layers.flow as THREE.LineSegments | undefined
+    const material = layer?.material as THREE.LineBasicMaterial | undefined
+    if (material) { material.transparent = true; material.opacity = animate && flowSegments ? 0.22 : 1; material.needsUpdate = true }
+  }, [animate, flowSegments, ready, scene.network, overlays.flow])
 
   // Con una red IGAC densa (1:25 000 del municipio) los cauces tapan la red D8: se ocultan al inicio.
   useEffect(() => {
@@ -425,11 +549,20 @@ export default function TerrainView({ scene, overlays = {}, caption }: {
             {[1, 1.5, 2, 3, 5].map((value) => <option key={value} value={value}>{String(value).replace('.', ',')}×</option>)}
           </select>
         </label>
-        {flowSegments && <button className="button button-small" type="button" aria-pressed={animate} onClick={() => setAnimate(!animate)}>{animate ? '❚❚ Pausar flujo' : '▶ Animar flujo'}</button>}
+        <button className="button button-small" type="button" aria-pressed={raining} onClick={() => setRaining(!raining)}>{raining ? 'Detener lluvia' : 'Lluvia'}</button>
+        {flowSegments && <button className="button button-small" type="button" aria-pressed={animate} onClick={() => setAnimate(!animate)}>{animate ? 'Pausar drenaje' : 'Drenaje D8'}</button>}
+        <button className="button button-small" type="button" aria-pressed={spin} onClick={() => setSpin(!spin)}>{spin ? 'Detener giro' : 'Girar'}</button>
         <button className="button button-small" type="button" onClick={() => world.current?.reset()}>Restablecer vista</button>
       </div>
     </div>
-    <div ref={host} style={{ width: '100%', height: 'clamp(280px, 52vw, 560px)', borderRadius: 10, overflow: 'hidden', cursor: 'grab', touchAction: 'none' }} />
+    <div className="terrain-stage">
+      <div ref={host} style={{ width: '100%', height: 'clamp(300px, 52vw, 600px)', overflow: 'hidden', cursor: 'grab', touchAction: 'none' }} />
+      <div className="terrain-hud" aria-hidden="true">
+        <span>{numbers.format(grid.minZ)} – {numbers.format(grid.maxZ)} m</span>
+        {raining && <span>Lluvia ilustrativa · {numbers.format(rainIntensity)} mm/h</span>}
+        {animate && flowSegments && <span><i className="hud-flow" />drenaje D8 · el tono oscuro indica más área aportante</span>}
+      </div>
+    </div>
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 12, alignItems: 'center' }}>
       {available.filter(([, present]) => present).map(([key]) => <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
         <input type="checkbox" checked={visible[key]} onChange={(event) => setVisible({ ...visible, [key]: event.target.checked })} />
@@ -440,7 +573,7 @@ export default function TerrainView({ scene, overlays = {}, caption }: {
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, fontSize: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span>{numbers.format(grid.minZ)} m</span>
-        <span aria-hidden="true" style={{ background: 'linear-gradient(90deg, #145170, #1e8b87, #92b680, #e7dbac)', width: 92, height: 8, borderRadius: 6 }} />
+        <span aria-hidden="true" style={{ background: 'linear-gradient(90deg, #3a6852, #689268, #9cac88, #c4c4b2, #f0f0e8)', width: 110, height: 8, borderRadius: 1 }} />
         <span>{numbers.format(grid.maxZ)} m</span>
       </div>
       <span>Arrastra para girar, rueda para acercar, botón derecho para desplazar.</span>
@@ -452,8 +585,8 @@ export default function TerrainView({ scene, overlays = {}, caption }: {
       {caption ? ` ${caption}` : ''}
     </p>
     {flowSegments && <p className="muted" style={{ margin: 0, fontSize: 12 }}>
-      «Animar flujo» mueve partículas por la red D8, celda a celda, en el sentido en que drena el terreno; donde se juntan los tramos se juntan las partículas.
-      Es una visualización de las direcciones de flujo calculadas: su rapidez es ilustrativa y no representa caudal, velocidad ni profundidad.
+      «Drenaje D8» mueve estelas por la red D8, celda a celda, en el sentido en que drena el terreno; el tono se oscurece con el número de tramos que drenan por cada tramo (área aportante).
+      La lluvia y las estelas son ilustrativas: la densidad de gotas sigue la intensidad del panel, pero la rapidez no representa caudal, velocidad ni profundidad.
       Para ver cuánta agua escurre con una lluvia dada, usa la simulación de lluvia-escorrentía en <a href="#ciudad">Ciudad 3D</a>.
     </p>}
   </section>

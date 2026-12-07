@@ -26,14 +26,26 @@ const CanvasOverlay = L.ImageOverlay.extend({
   },
 }) as unknown as new (canvas: HTMLCanvasElement, bounds: L.LatLngBoundsExpression, options?: L.ImageOverlayOptions) => L.ImageOverlay
 
-interface Status { time: number; rain: number; outlet: number; peak: number }
+interface Status { time: number; rain: number; outlet: number; peak: number; hydrograph: [number, number][] }
 
 const numbers = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 })
 const fixed2 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const decimals = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 })
 const moistureLabel: Record<Moisture, string> = { dry: 'seca (AMC I)', normal: 'normal (AMC II)', wet: 'húmeda (AMC III)' }
 
-function paint(sim: RunoffSim, pixels: ImageData) {
+// Rampa de agua: celeste claro (caudal mínimo visible) → azul profundo (≥ 1 m³/s).
+const RAMP = [[178, 226, 240], [110, 192, 222], [43, 152, 189], [16, 104, 150], [6, 55, 92]]
+function ramp(level: number): [number, number, number] {
+  const t = Math.min(0.9999, Math.max(0, level)) * (RAMP.length - 1)
+  const k = Math.floor(t), w = t - k
+  return [0, 1, 2].map((c) => RAMP[k][c] + (RAMP[k + 1][c] - RAMP[k][c]) * w) as [number, number, number]
+}
+
+/** Nivel logarítmico del caudal: 10⁻⁴ m³/s → 0, 1 m³/s → 1. */
+const levelOf = (q: number) => q > 0 ? Math.min(1, Math.max(0, (Math.log10(q) + 4) / 4)) : 0
+
+/** Pinta el nivel suavizado en el tiempo (media exponencial) para evitar parpadeos entre pasos. */
+function paint(sim: RunoffSim, pixels: ImageData, shown: Float32Array, blend: number) {
   const raining = sim.time < sim.event.duration_min * 60
   const { cn } = sim.grid
   const q = sim.discharge
@@ -41,13 +53,141 @@ function paint(sim: RunoffSim, pixels: ImageData) {
   for (let i = 0; i < cn.length; i++) {
     const o = i * 4
     if (!cn[i]) { data[o + 3] = 0; continue }
-    // Caudal en escala logarítmica: 10⁻⁴ m³/s apenas visible, ≥ 1 m³/s azul intenso.
-    const level = q[i] > 0 ? Math.min(1, Math.max(0, (Math.log10(q[i]) + 4) / 4)) : 0
-    const alpha = Math.max(raining ? 0.08 : 0, level > 0 ? 0.2 + 0.75 * level : 0)
-    data[o] = 150 - 140 * level
-    data[o + 1] = 210 - 150 * level
-    data[o + 2] = 245 - 60 * level
+    shown[i] += (levelOf(q[i]) - shown[i]) * blend
+    const level = shown[i]
+    const alpha = Math.max(raining ? 0.06 : 0, level > 0.01 ? 0.18 + 0.8 * level : 0)
+    const [r, g, b] = ramp(level)
+    data[o] = r
+    data[o + 1] = g
+    data[o + 2] = b
     data[o + 3] = alpha * 255
+  }
+}
+
+/** Hidrograma en vivo en la salida, con la duración de la lluvia sombreada. */
+function LiveHydrograph({ points, duration, end, now }: { points: [number, number][]; duration: number; end: number; now: number }) {
+  const width = 300, height = 74, pad = 4
+  const qMax = Math.max(0.01, ...points.map(([, q]) => q)) * 1.15
+  const x = (t: number) => pad + (t / end) * (width - 2 * pad)
+  const y = (q: number) => height - pad - (q / qMax) * (height - 2 * pad)
+  const step = Math.max(1, Math.floor(points.length / 300))
+  const sampled = points.filter((_, i) => i % step === 0 || i === points.length - 1)
+  const line = sampled.map(([t, q], i) => `${i ? 'L' : 'M'}${x(t).toFixed(1)},${y(q).toFixed(1)}`).join(' ')
+  return <svg className="live-hg" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="Hidrograma en vivo en la salida">
+    <rect className="live-hg-rain" x={x(0)} y={0} width={x(duration) - x(0)} height={height} />
+    {line && <path className="live-hg-area" d={`${line} L${x(sampled[sampled.length - 1][0])},${y(0)} L${x(sampled[0][0])},${y(0)} Z`} />}
+    {line && <path className="live-hg-line" d={line} />}
+    <line className="live-hg-now" x1={x(now)} x2={x(now)} y1={0} y2={height} />
+  </svg>
+}
+
+/** Capa de pantalla con partículas que viajan por la red D8 a la velocidad TR-55 de cada celda
+ * y gotas de lluvia mientras dura el evento. Es una visualización: la cantidad de partículas en
+ * una celda sigue su caudal, pero no representa profundidad ni volumen. */
+class FlowParticles {
+  canvas: HTMLCanvasElement
+  context: CanvasRenderingContext2D
+  cell: Int32Array
+  progress: Float32Array
+  drops: Float32Array
+  affine = [1, 0, 0, 0, 1, 0]
+  constructor(readonly map: L.Map, readonly grid: SimGrid, readonly geo: Affine, readonly event: RainEvent, readonly count = 2200) {
+    this.canvas = document.createElement('canvas')
+    this.canvas.className = 'map-rain-particles'
+    map.getContainer().appendChild(this.canvas)
+    this.context = this.canvas.getContext('2d')!
+    this.cell = new Int32Array(count).fill(-1)
+    this.progress = new Float32Array(count)
+    this.drops = new Float32Array(900 * 2).map(() => Math.random())
+    this.fit()
+    map.on('move zoom resize', this.fit)
+  }
+  /** Afinidad local (m) → píxel de pantalla, válida a escala urbana (Mercator casi lineal). */
+  fit = () => {
+    const size = this.map.getSize()
+    const ratio = window.devicePixelRatio || 1
+    this.canvas.width = size.x * ratio
+    this.canvas.height = size.y * ratio
+    this.canvas.style.width = `${size.x}px`
+    this.canvas.style.height = `${size.y}px`
+    const g = this.event.grid, t = this.geo
+    const toPoint = (x: number, y: number) => this.map.latLngToContainerPoint(L.latLng(t[3] * x + t[4] * y + t[5], t[0] * x + t[1] * y + t[2]))
+    const [ox, oy] = g.origin_local
+    const p0 = toPoint(ox, oy), px = toPoint(ox + 1000, oy), py = toPoint(ox, oy + 1000)
+    this.affine = [(px.x - p0.x) / 1000 * ratio, (py.x - p0.x) / 1000 * ratio, p0.x * ratio - ox * (px.x - p0.x) / 1000 * ratio - oy * (py.x - p0.x) / 1000 * ratio,
+      (px.y - p0.y) / 1000 * ratio, (py.y - p0.y) / 1000 * ratio, p0.y * ratio - ox * (px.y - p0.y) / 1000 * ratio - oy * (py.y - p0.y) / 1000 * ratio]
+    this.context.clearRect(0, 0, this.canvas.width, this.canvas.height)
+  }
+  private center(i: number): [number, number] {
+    const g = this.event.grid
+    const col = i % g.columns, row = Math.floor(i / g.columns)
+    return [g.origin_local[0] + (col + 0.5) * g.cell_m, g.origin_local[1] - (row + 0.5) * g.cell_m]
+  }
+  private spawn(p: number, sim: RunoffSim) {
+    const n = this.grid.cn.length
+    let best = -1, bestQ = 0
+    for (let k = 0; k < 10; k++) {
+      const i = Math.floor(Math.random() * n)
+      if (!this.grid.cn[i]) continue
+      const q = sim.discharge[i]
+      if (q > bestQ) { best = i; bestQ = q }
+    }
+    this.cell[p] = bestQ > 2e-4 ? best : -1
+    this.progress[p] = Math.random()
+  }
+  draw(sim: RunoffSim, dtReal: number, speed: number, playing: boolean) {
+    const ctx = this.context, [a, b, c, d, e, f] = this.affine, g = this.event.grid
+    ctx.globalCompositeOperation = 'destination-out'
+    ctx.fillStyle = 'rgba(0,0,0,0.22)'
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height)
+    ctx.globalCompositeOperation = 'source-over'
+    const ratio = window.devicePixelRatio || 1
+    const simSeconds = playing ? speed * dtReal : 0
+    ctx.fillStyle = 'rgba(232, 248, 255, 0.95)'
+    for (let p = 0; p < this.count; p++) {
+      let i = this.cell[p]
+      if (i < 0 || sim.discharge[i] < 1e-4) { this.spawn(p, sim); i = this.cell[p]; if (i < 0) continue }
+      const length = g.cell_m
+      this.progress[p] += Math.max(0.05, this.grid.velocity[i]) * simSeconds / length
+      while (this.progress[p] >= 1) {
+        const next = this.grid.downstream[i]
+        if (next < 0 || !this.grid.cn[next]) { this.spawn(p, sim); i = this.cell[p]; break }
+        this.progress[p] -= 1
+        i = next
+      }
+      this.cell[p] = i
+      if (i < 0) continue
+      const next = this.grid.downstream[i]
+      const [x0, y0] = this.center(i)
+      const [x1, y1] = next >= 0 ? this.center(next) : [x0, y0]
+      const t = this.progress[p]
+      const x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t
+      const level = levelOf(sim.discharge[i])
+      const size = (1 + 1.6 * level) * ratio
+      ctx.globalAlpha = 0.35 + 0.65 * level
+      ctx.fillRect(a * x + b * y + c - size / 2, d * x + e * y + f - size / 2, size, size)
+    }
+    ctx.globalAlpha = 1
+    // Gotas de lluvia en pantalla mientras llueve (ilustrativas; densidad según la intensidad media).
+    if (sim.time < sim.event.duration_min * 60) {
+      const intensity = sim.event.precipitation_mm / sim.event.duration_min * 60
+      const shown = Math.min(this.drops.length / 2, Math.round(80 + intensity * 6))
+      ctx.strokeStyle = 'rgba(70, 110, 130, 0.35)'
+      ctx.lineWidth = ratio
+      ctx.beginPath()
+      for (let k = 0; k < shown; k++) {
+        this.drops[2 * k + 1] += dtReal * 1.6
+        if (this.drops[2 * k + 1] > 1) { this.drops[2 * k + 1] -= 1; this.drops[2 * k] = Math.random() }
+        const x = this.drops[2 * k] * this.canvas.width, y = this.drops[2 * k + 1] * this.canvas.height
+        ctx.moveTo(x, y)
+        ctx.lineTo(x - 2 * ratio, y + 12 * ratio)
+      }
+      ctx.stroke()
+    }
+  }
+  remove() {
+    this.map.off('move zoom resize', this.fit)
+    this.canvas.remove()
   }
 }
 
@@ -68,17 +208,18 @@ export function MapRainSim({ map, precipitation, duration, moisture, method, act
   const grid = useRef<SimGrid | null>(null)
   const geo = useRef<Affine | null>(null)
   const sim = useRef<RunoffSim | null>(null)
-  const layer = useRef<{ overlay: L.ImageOverlay; canvas: HTMLCanvasElement; context: CanvasRenderingContext2D; pixels: ImageData } | null>(null)
+  const layer = useRef<{ overlay: L.ImageOverlay; canvas: HTMLCanvasElement; context: CanvasRenderingContext2D; pixels: ImageData; shown: Float32Array } | null>(null)
+  const particles = useRef<FlowParticles | null>(null)
   const fitted = useRef(false)
 
   const rainMm = Math.min(500, Math.max(0.1, precipitation || 0))
   const durationMin = Math.min(1440, Math.max(5, duration || 0))
   const clamped = rainMm !== precipitation || durationMin !== duration
 
-  const redraw = () => {
+  const redraw = (blend = 1) => {
     const current = layer.current
     if (!current || !sim.current) return
-    paint(sim.current, current.pixels)
+    paint(sim.current, current.pixels, current.shown, blend)
     current.context.putImageData(current.pixels, 0, 0)
   }
   const report = () => {
@@ -86,7 +227,8 @@ export function MapRainSim({ map, precipitation, duration, moisture, method, act
     if (!s) return
     setStatus({
       time: s.time, rain: s.rainDepth, outlet: s.discharge[s.event.outlet_index],
-      peak: s.hydrograph.reduce((max, [, q]) => Math.max(max, q), 0)
+      peak: s.hydrograph.reduce((max, [, q]) => Math.max(max, q), 0),
+      hydrograph: s.hydrograph.slice(),
     })
     if (s.time >= s.suggestedEnd) setPlaying(false)
   }
@@ -125,7 +267,7 @@ export function MapRainSim({ map, precipitation, duration, moisture, method, act
           const [ox, oy] = g.origin_local
           const bounds = L.latLngBounds([corner(ox, oy), corner(ox + g.columns * g.cell_m, oy), corner(ox, oy - g.rows * g.cell_m), corner(ox + g.columns * g.cell_m, oy - g.rows * g.cell_m)])
           const overlay = new CanvasOverlay(canvas, bounds, { opacity: 1, interactive: false, zIndex: 450 }).addTo(map)
-          layer.current = { overlay, canvas, context, pixels: context.createImageData(g.columns, g.rows) }
+          layer.current = { overlay, canvas, context, pixels: context.createImageData(g.columns, g.rows), shown: new Float32Array(g.columns * g.rows) }
         }
         if (!fitted.current) {
           // Tras el encuadre general del mapa, se acerca a la cabecera simulada.
@@ -134,6 +276,9 @@ export function MapRainSim({ map, precipitation, duration, moisture, method, act
           fitted.current = true
         }
         sim.current = new RunoffSim(grid.current, rain)
+        layer.current.shown.fill(0)
+        particles.current?.remove()
+        particles.current = new FlowParticles(map, grid.current, geo.current!, rain)
         setEvent(rain)
         redraw()
         report()
@@ -159,7 +304,8 @@ export function MapRainSim({ map, precipitation, duration, moisture, method, act
       const s = sim.current
       if (s) {
         s.step(Math.min(80, Math.max(1, Math.round((speed * dt) / s.dt))))
-        redraw()
+        redraw(Math.min(1, dt * 6))
+        particles.current?.draw(s, dt, speed, true)
         if (now - reported > 150) { reported = now; report() }
       }
       frame = requestAnimationFrame(loop)
@@ -175,6 +321,8 @@ export function MapRainSim({ map, precipitation, duration, moisture, method, act
     setPlaying(false)
     layer.current?.overlay.remove()
     layer.current = null
+    particles.current?.remove()
+    particles.current = null
     sim.current = null
     fitted.current = false
     setEvent(null)
@@ -182,7 +330,7 @@ export function MapRainSim({ map, precipitation, duration, moisture, method, act
     setBusy('')
   }, [active])
 
-  useEffect(() => () => { layer.current?.overlay.remove() }, [])
+  useEffect(() => () => { layer.current?.overlay.remove(); particles.current?.remove() }, [])
 
   function seek(minutes: number) {
     let s = sim.current
@@ -224,7 +372,12 @@ export function MapRainSim({ map, precipitation, duration, moisture, method, act
         <span><small>Área simulada</small><b>{decimals.format(event.summary.area_km2)} km²</b><small>impermeable {numbers.format(event.summary.impervious_pct)} %</small></span>
         <span className="map-rain-scale"><small>Caudal por celda</small><i /><small>0,0001 · 0,01 · ≥ 1 m³/s</small></span>
       </div>
+      {status && <div className="live-hg-wrap">
+        <small>Hidrograma en la salida · t = {numbers.format(t / 60)} min · pico {fixed2.format(status.peak)} m³/s</small>
+        <LiveHydrograph points={status.hydrograph} duration={event.duration_min} end={event.duration_min + 75} now={t / 60} />
+      </div>}
       <details className="map-rain-notes"><summary>Qué se está viendo y supuestos</summary>
+        <p>Las partículas blancas viajan celda a celda por la red D8 a la velocidad TR-55 de cada celda (acelerada por el factor de velocidad elegido) y aparecen donde hay caudal; las gotas marcan que está lloviendo. Ambas son ilustrativas.</p>
         <p>El color azul es el caudal que pasa por cada celda de 8 m de la cabecera urbana: la lluvia que no se infiltra (exceso SCS-CN por tipo de cobertura) se mueve celda a celda siguiendo la pendiente (D8) con velocidades TR-55, y se concentra en calles y quebradas hasta el río. No es una mancha de inundación ni una profundidad de agua: no hay modelo hidráulico 2D.</p>
         <p>Cambian la simulación: la precipitación acumulada, la duración y la humedad previa del panel Parámetros.{method === 'rational' ? ' El método racional y su coeficiente C no se usan aquí: el reparto de lluvia en escorrentía sale de la curva número (CN) de cada cobertura.' : ' El CN no es el del panel: cada celda usa el CN de su cobertura.'}</p>
         <ul>{event.assumptions.map((item) => <li key={item}>{item}</li>)}</ul>

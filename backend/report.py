@@ -158,8 +158,60 @@ def _page_decor(build):
     return draw
 
 
+def _flood_drawing(flood: dict, rational_peak: float, dt: float):
+    """Hietograma invertido (lluvia y exceso) sobre el hidrograma por convolución."""
+    width, height = 170 * mm, 80 * mm
+    left, right, top, bottom = 16 * mm, 12 * mm, 4 * mm, 10 * mm
+    band = 22 * mm
+    times, flow = flood["times_min"], flood["flow_m3_s"]
+    rain, excess = flood["rain_mm"], flood["excess_mm"]
+    t_end = max(times[-1], 1)
+    q_max = max(max(flow), rational_peak, 1e-6) * 1.15
+    r_max = max(max(rain), 1e-6)
+    q_top = height - top - band - 6 * mm
+
+    def x(t):
+        return left + t / t_end * (width - left - right)
+
+    def y(q):
+        return bottom + q / q_max * (q_top - bottom)
+
+    def yr(r):
+        return height - top - r / r_max * band
+
+    d = Drawing(width, height)
+    d.add(Line(left, height - top, width - right, height - top, strokeColor=TEXT, strokeWidth=0.5))
+    for i, r in enumerate(rain):
+        x0, x1 = x(i * dt), x((i + 1) * dt)
+        d.add(Polygon([x0, height - top, x1, height - top, x1, yr(r), x0, yr(r)], fillColor=colors.HexColor("#a9dcec"), strokeColor=None))
+        d.add(Polygon([x0, height - top, x1, height - top, x1, yr(excess[i]), x0, yr(excess[i])], fillColor=WATER, strokeColor=None))
+    d.add(String(width - right + 2, yr(r_max) - 2, f"{_number(r_max, 1)} mm", fontName="Helvetica", fontSize=6.5, fillColor=GRAY))
+    for k in range(5):
+        q = q_max * k / 4
+        d.add(Line(left, y(q), width - right, y(q), strokeColor=GRAY_LINE, strokeWidth=0.3))
+        d.add(String(left - 2, y(q) - 2.5, _number(q, 2), fontName="Helvetica", fontSize=6.5, fillColor=GRAY, textAnchor="end"))
+    for k in range(7):
+        t = t_end * k / 6
+        d.add(String(x(t), bottom - 8, _number(t, 0), fontName="Helvetica", fontSize=6.5, fillColor=GRAY, textAnchor="middle"))
+    points = [coordinate for t, q in zip(times, flow) for coordinate in (x(t), y(q))]
+    d.add(Polygon(points + [x(times[-1]), y(0), x(times[0]), y(0)], fillColor=colors.HexColor("#d7eef6"), strokeColor=None))
+    from reportlab.graphics.shapes import PolyLine
+    d.add(PolyLine(points, strokeColor=WATER, strokeWidth=1.4))
+    d.add(Line(left, y(rational_peak), width - right, y(rational_peak), strokeColor=GREEN, strokeWidth=0.9, strokeDashArray=[4, 3]))
+    d.add(String(width - right, y(rational_peak) + 3, f"Racional {_number(rational_peak, 3)} m³/s", fontName="Helvetica-Bold",
+                 fontSize=7, fillColor=GREEN, textAnchor="end"))
+    peak_t, peak_q = flood["time_to_peak_min"], flood["peak_m3_s"]
+    d.add(String(x(peak_t) + 4, y(peak_q) + 3, f"Qp = {_number(peak_q, 3)} m³/s a {_number(peak_t, 0)} min",
+                 fontName="Helvetica-Bold", fontSize=7, fillColor=WATER))
+    d.add(Line(left, bottom, width - right, bottom, strokeColor=TEXT, strokeWidth=0.6))
+    d.add(Line(left, bottom, left, q_top, strokeColor=TEXT, strokeWidth=0.6))
+    d.add(String(width - right, 1, "tiempo (min)", fontName="Helvetica", fontSize=7, fillColor=GRAY, textAnchor="end"))
+    d.add(String(2, q_top + 2, "Q (m³/s)", fontName="Helvetica", fontSize=7, fillColor=GRAY))
+    return d
+
+
 def technical_report(*, title: str, inputs: dict, result: dict, method: str, rows: list[dict] | None = None,
-                     dataset: str | None = None, build: dict | None = None) -> bytes:
+                     dataset: str | None = None, build: dict | None = None, flood: dict | None = None) -> bytes:
     """Return a structured PDF: entradas, métodos, resultados, balance, avisos, anexos."""
     s = _styles()
     rational, scs = result["rational"], result["scs_cn"]
@@ -288,6 +340,42 @@ def technical_report(*, title: str, inputs: dict, result: dict, method: str, row
                       "escurrido). Línea verde: caudal pico racional, un valor único alcanzado en t = Tc, no un hidrograma. "
                       "Banda celeste: duración de la lluvia.", s["small"]),
         ])]
+
+    if flood:
+        f, storm, rat = flood["flood"], flood["storm"], flood["rational"]
+        uh = f["unit_hydrograph"]
+        idf = storm.get("idf")
+        storm_text = (f"Bloques alternos desde la curva IDF i = {_number(idf['k'], 1)} · T^{_number(idf['m'], 3)} / (t + {_number(idf['c'], 1)})^{_number(idf['n'], 3)} "
+                      f"con T = {_number(idf['return_period_years'], 0)} años." if idf else
+                      "Bloque uniforme: la lámina P se reparte por igual en los intervalos de la duración D.")
+        elements += [
+            Paragraph("5.3 Hidrograma de crecida por convolución", s["h2"]),
+            Paragraph(f"Hietograma de diseño: {storm_text} Intervalo de cálculo Δt = {_number(flood['dt_min'], 2)} min "
+                      f"(NEH 630 recomienda cerca de 0,133·Tc = {_number(f['recommended_dt_min'], 2)} min). El exceso de cada intervalo "
+                      "se obtiene con SCS-CN sobre la lluvia acumulada y se convoluciona con el hidrograma unitario adimensional "
+                      "curvilíneo del NRCS (NEH 630, cap. 16, tabla 16-1).", s["body"]),
+            Paragraph("tlag = 0,6 · Tc      tp = Δt/2 + tlag      qp = 0,208 · A / tp  [m³/s por mm]<br/>"
+                      "Q(n) = sum( Pe(k) · U(n - k + 1) )", s["eq"]),
+            _table([
+                ["Magnitud", "Valor", "Unidad"],
+                ["Tiempo de retardo tlag", _number(uh["lag_h"] * 60, 2), "min"],
+                ["Tiempo al pico del HU tp", _number(uh["tp_h"] * 60, 2), "min"],
+                ["Pico del HU qp", _number(uh["qp_m3_s_mm"], 4), "m³/s por mm"],
+                ["Factor de escala del HU (conservación de 1 mm)", _number(uh["volume_scale"], 4), "—"],
+                ["Caudal pico del hidrograma", f"<b>{_number(f['peak_m3_s'], 3)}</b>", "m³/s"],
+                ["Tiempo al pico desde el inicio de la lluvia", _number(f["time_to_peak_min"], 1), "min"],
+                ["Volumen del hidrograma", _number(f["volume_m3"], 1), "m³"],
+                ["Error de volumen frente a Pe · A", _number(f["volume_error_pct"], 6), "%"],
+                ["Pico racional (C · Cf · i · A / 3,6)", _number(rat["peak_m3_s"], 3), "m³/s"],
+                ["Factor de frecuencia Cf (HEC-22)", _number(rat["frequency_factor"], 2), "—"],
+                ["Intensidad del racional", f"{_number(rat['intensity_mm_h'], 2)} ({escape(rat['intensity_source'])})", "mm/h"],
+            ], [95 * mm, 45 * mm, 30 * mm], s, align_right_from=1),
+            KeepTogether([_flood_drawing(f, rat["peak_m3_s"], flood["dt_min"]),
+                          Paragraph("Barras celestes: lluvia por intervalo; azul oscuro: exceso que escurre. Curva: hidrograma por "
+                                    "convolución. Línea verde: pico racional.", s["small"])]),
+        ]
+        for warning in f.get("warnings") or []:
+            elements.append(Paragraph(f"• {escape(warning)}", s["body"]))
 
     # Avisos
     warnings = [f"Racional: {w}" for w in rational.get("warnings") or []] + [f"SCS-CN: {w}" for w in scs.get("warnings") or []]

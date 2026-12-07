@@ -19,6 +19,7 @@ Esta carpeta reúne la investigación técnica que sustenta la plataforma y el c
 | 13 | [Acondicionamiento del DEM y terreno urbano](13-acondicionamiento-y-terreno-urbano.md) | Corrección de A-01, DTM de la cabecera, sensibilidad de la quema de cauces |
 | 14 | [Gemelo urbano 3D](14-gemelo-urbano-3d.md) | Auditoría de la cartografía 1:1000, terreno urbano y regional, edificaciones con altura estimada, funciones del visor |
 | 15 | [Datos y normativa](15-datos-y-normativa.md) | NASA POWER, estaciones IDEAM, comparación con Global Watershed, marco normativo y prioridades de datos |
+| 16 | [Hidrograma de crecida](16-hidrograma-de-crecida.md) | Tc (Kirpich, Témez, California, NRCS), tormenta IDF por bloques alternos, HU NRCS y convolución, factor Cf |
 | — | [Auditoría 2026-12](auditoria-2026-12.md) | Hallazgos sobre el código en `main` (commit `ddef556`) |
 
 ## Convenciones
