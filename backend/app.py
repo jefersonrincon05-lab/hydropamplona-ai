@@ -531,16 +531,41 @@ def terrain_catchment(
     fuente: DemSource = Query(default="municipio"),
     acondicionar: bool = Query(default=True),
     ajuste_m: float = Query(default=0.0, ge=0, le=500),
+    umbral_km2: float | None = Query(default=None, gt=0, le=50),
     file: UploadFile | None = File(default=None),
 ):
     from .terrain import delineate_catchment
 
     if file is None:
-        contents, options = default_dem(fuente).read_bytes(), routing_options(fuente, acondicionar)
-    else:
-        contents, options = read_upload(file, 32 * 1024**2), routing_options(None, acondicionar)
-    result = delineate_catchment(contents, longitude, latitude, snap_radius_m=ajuste_m, **options)
-    return {**result, "dem": dem_metadata(fuente if file is None else None)}
+        return _bundled_catchment(longitude, latitude, fuente, acondicionar, ajuste_m, umbral_km2)
+    contents, options = read_upload(file, 32 * 1024**2), routing_options(None, acondicionar)
+    result = delineate_catchment(contents, longitude, latitude, snap_radius_m=ajuste_m,
+                                 stream_threshold_km2=umbral_km2, **options)
+    return {**result, "dem": dem_metadata(None)}
+
+
+@lru_cache(maxsize=16)
+def _bundled_catchment(longitude: float, latitude: float, fuente: str, acondicionar: bool,
+                       ajuste_m: float, umbral_km2: float | None) -> dict:
+    from .terrain import delineate_catchment
+    result = delineate_catchment(default_dem(fuente).read_bytes(), longitude, latitude, snap_radius_m=ajuste_m,
+                                 stream_threshold_km2=umbral_km2, **routing_options(fuente, acondicionar))
+    return {**result, "dem": dem_metadata(fuente)}
+
+
+# Río Pamplonita aguas abajo del casco urbano: la cuenca D8 de este punto contiene todo el
+# perímetro urbano (pamplona-urbano.geojson) sobre el DSM Copernicus de 30 m.
+PAMPLONITA_OUTLET = {"longitude": -72.62627, "latitude": 7.38941}
+
+
+@app.get("/api/cuenca/pamplonita")
+def pamplonita_catchment(umbral_km2: float | None = Query(default=None, gt=0, le=50)):
+    """Cuenca del río Pamplonita hasta la salida del casco urbano, con red y morfometría."""
+    result = _bundled_catchment(PAMPLONITA_OUTLET["longitude"], PAMPLONITA_OUTLET["latitude"],
+                                "municipio", True, 0.0, umbral_km2)
+    return {**result, "nombre": "Río Pamplonita hasta la salida del casco urbano",
+            "criterio_salida": ("Punto sobre el cauce D8 del río Pamplonita aguas abajo de la cabecera, "
+                                "elegido para que la cuenca contenga todo el perímetro urbano.")}
 
 
 def _simulation_grid():

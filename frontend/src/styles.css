@@ -1022,3 +1022,57 @@ svg text.tick, .hg-label, .axis-title { font-family: var(--mono); }
 .map-rain-stats b { font-family: var(--serif); font-weight: 520; font-size: 20px; }
 .map-rain input[type=range] { accent-color: var(--ink); }
 p.nf-warn, p.nf-error { margin: 0; font-size: 11.5px; line-height: 1.45; }
+
+/* Cuenca, red de cauces y morfometría */
+.legend-line { width: 18px !important; border-radius: 2px; align-self: center; }
+.legend-dash { height: 0 !important; background: none !important; border-top: 2px dashed #c2583a; }
+.mf-card .card-heading { flex-wrap: wrap; gap: 10px; }
+.mf-actions { display: flex; gap: 10px; align-items: center; }
+.mf-threshold { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.mf-threshold select { font-family: var(--mono); font-size: 12px; }
+.mf-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0; border-left: 0; border-right: 0; border-radius: 0; }
+.mf-kpis .kpi-value { font-size: clamp(24px, 2.2vw, 34px); }
+.mf-tabs { display: inline-flex; align-self: flex-start; padding: 3px; }
+.mf-tabs button { padding: 7px 14px; font-size: 12.5px; }
+.mf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; align-items: start; }
+.mf-grid-charts { grid-template-columns: 1.5fr 1fr; }
+.mf-table h3 { font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--rule-strong); }
+.mf-table table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.mf-table th, .mf-table td { padding: 7px 6px; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.mf-table tbody th { font-weight: 500; color: var(--ink); }
+.mf-table th small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; margin-top: 2px; line-height: 1.35; }
+.mf-sym { font-family: var(--serif); font-style: italic; color: var(--muted); white-space: nowrap; }
+.mf-val { font-family: var(--mono); font-weight: 500; text-align: right !important; white-space: nowrap; color: var(--ink); }
+.mf-unit { font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.mf-orders thead th { font-family: var(--mono); font-size: 10.5px; font-weight: 500; color: var(--muted); }
+.mf-orders td { font-family: var(--mono); position: relative; }
+.mf-orders td:nth-child(2) { min-width: 90px; }
+.mf-bar { position: absolute; left: 0; top: 4px; bottom: 4px; background: color-mix(in srgb, #2b8cbe 16%, transparent); z-index: 0; border-radius: 2px; }
+.mf-orders td:nth-child(2) { z-index: 1; }
+.mf-swatch { display: inline-block; width: 18px; margin-right: 8px; vertical-align: middle; border-radius: 2px; }
+.mf-chart { margin: 0; border: 1px solid var(--rule); border-radius: var(--radius); padding: 10px 10px 8px; background: var(--card); }
+.mf-chart svg { width: 100%; height: auto; display: block; }
+.mf-chart figcaption { font-size: 11.5px; color: var(--muted); margin-top: 6px; line-height: 1.4; }
+.mf-grid line.mf-grid, .mf-chart .mf-grid { stroke: var(--rule); stroke-width: 1; }
+.mf-tick { font-family: var(--mono); font-size: 9.5px; fill: var(--muted); }
+.mf-axis { font-family: var(--mono); font-size: 10px; fill: var(--muted); }
+.mf-big { font-family: var(--serif); font-size: 13px; fill: var(--ink); }
+.mf-line { fill: none; stroke: #136c9e; stroke-width: 2.2; stroke-linejoin: round; }
+.mf-raw { fill: none; stroke: #9aa5a8; stroke-width: 1; opacity: .8; }
+.mf-area { fill: color-mix(in srgb, #2b8cbe 14%, transparent); stroke: none; }
+.mf-ref { stroke: #c2583a; stroke-width: 1.2; stroke-dasharray: 5 4; }
+.mf-freq { fill: color-mix(in srgb, #3a6852 30%, transparent); }
+.mf-notes summary { cursor: pointer; font-size: 12.5px; font-weight: 500; }
+.mf-notes ul { margin: 8px 0; padding-left: 18px; font-size: 12px; color: var(--muted); line-height: 1.5; }
+@media (max-width: 1100px) {
+  .mf-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .mf-kpis .kpi:nth-child(4) { border-left: 0; }
+  .mf-grid, .mf-grid-charts { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  .mf-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mf-tabs { display: flex; flex-wrap: wrap; }
+}
+.mf-table th, .mf-orders thead th { text-transform: none; letter-spacing: 0; }
+.mf-table tbody th { font-family: var(--sans); font-size: 12.5px; }
+.mf-table th small { font-family: var(--sans); text-transform: none; }

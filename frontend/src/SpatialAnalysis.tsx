@@ -14,7 +14,10 @@ export interface Catchment {
   cells: number
   touches_dem_edge: boolean
   touches_nodata: boolean
-  dem: { source: 'municipio' | 'cabecera' | 'archivo'; description: string }
+  dem: { source: 'municipio' | 'cabecera' | 'archivo'; description: string; streams?: string }
+  nombre?: string
+  criterio_salida?: string
+  morfometria?: Morphometry | null
   morphometry?: {
     perimetro_km: number
     coeficiente_compacidad_gravelius: number | null
@@ -27,6 +30,28 @@ export interface Catchment {
     pendiente_media_cauce_pct: number | null
     nota: string
   }
+}
+
+type Num = number | null
+export interface Morphometry {
+  forma: { area_km2: number; perimetro_km: number; perimetro_escalonado_km: number; longitud_axial_km: number; ancho_medio_km: Num
+    coeficiente_compacidad: Num; clase_compacidad: string | null; factor_forma: Num; relacion_circularidad: Num; relacion_elongacion: Num
+    rectangulo_lado_mayor_km: Num; rectangulo_lado_menor_km: Num }
+  relieve: { cota_maxima_m: number; cota_minima_m: number; cota_media_m: number; relieve_m: number; relacion_relieve: Num; numero_rugosidad: Num }
+  drenaje: { densidad_drenaje_km_km2: Num; frecuencia_cauces_km2: Num; constante_mantenimiento_km2_km: Num; longitud_flujo_superficial_km: Num
+    umbral_km2: number; orden_maximo: number; numero_cauces: number; longitud_total_km: number
+    por_orden: { orden: number; numero: number; longitud_total_km: number; longitud_media_km: Num; relacion_bifurcacion: Num; relacion_longitudes: Num }[]
+    relacion_bifurcacion_media: Num; relacion_bifurcacion_ponderada: Num; segmentos_dibujados: number; segmentos_omitidos: number
+    referencia_cartografica: { longitud_km: number; densidad_drenaje_km_km2: Num } | null }
+  cauce_principal: { longitud_km: number; cota_cabecera_m: number; cota_salida_m: number; desnivel_m: number; pendiente_media_pct: Num
+    pendiente_taylor_schwarz_pct: Num; pendiente_10_85_pct: Num; sinuosidad: Num
+    perfil: { distancia_km: number[]; cota_m: number[]; cota_dem_m: number[] }
+    geometria: Basin | null }
+  hipsometria: { altura_relativa: number[]; area_relativa_sobre: number[]; cotas_m: number[]; integral_hipsometrica: Num; etapa: string | null
+    cota_mediana_m: number; bandas_m: number[]; frecuencia_pct: number[] }
+  tiempo_concentracion: { methods: { id: string; name: string; tc_min: number; formula: string; range: string }[]; mean_min: number; spread_pct: number } | null
+  red: Geography
+  notas: string[]
 }
 
 interface Metrics {
