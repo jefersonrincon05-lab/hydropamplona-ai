@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react'
 import {
   ArrowDownToLine, ArrowRight, BarChart3, BookOpen, BrainCircuit, Calculator, CloudRain, FileSpreadsheet,
-  FileUp, FlaskConical, Info, Layers3, Mountain, Settings2, Waves,
+  FileUp, FlaskConical, Info, Layers3, Mountain, Waves,
 } from 'lucide-react'
 import { api, download, format, saveLocal } from './api'
+import { NumericField } from './fields'
 import type { Basin, Geography, Method, RainData, RainResult, Runoff, RunoffInput, TerrainResult, TerrainSource } from './types'
 
 export function FileInput({ accept, label, disabled, onFile }: {
@@ -29,139 +30,6 @@ export function CardHeader({ title, subtitle, icon, children }: {
     <div className="card-title"><span className="inline-icon">{icon}</span><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div></div>
     {children}
   </div>
-}
-
-const fieldDetails = {
-  intensity_mm_h: { label: 'Intensidad de lluvia', unit: 'mm/h', min: 0, max: 500, ceiling: 120, step: 1 },
-  duration_minutes: { label: 'Duración de la lluvia', unit: 'min', min: 1, max: 10080, ceiling: 180, step: 1 },
-  precipitation_mm: { label: 'Precipitación acumulada', unit: 'mm', min: 0, max: 3000, ceiling: 200, step: 0.1 },
-  runoff_coefficient: { label: 'Coeficiente C del resto del área', unit: '', min: 0, max: 1, ceiling: 1, step: 0.01 },
-  curve_number: { label: 'Número de curva CN del resto del área', unit: '', min: 30, max: 100, ceiling: 100, step: 1 },
-  initial_abstraction_ratio: { label: 'Relación de abstracción inicial (λ)', unit: '', min: 0, max: 1, ceiling: 1, step: 0.01 },
-  concentration_minutes: { label: 'Tiempo de concentración', unit: 'min', min: 1, max: 10080, ceiling: 180, step: 1 },
-  area_km2: { label: 'Área del escenario', unit: 'km²', min: 0.001, max: 15000, ceiling: 100, step: 0.001 },
-  impervious_pct: { label: 'Área impermeable', unit: '%', min: 0, max: 100, ceiling: 100, step: 1 },
-  vegetation_pct: { label: 'Cobertura vegetal', unit: '%', min: 0, max: 100, ceiling: 100, step: 1 },
-} as const
-type NumericField = keyof typeof fieldDetails
-
-const fieldNumbers = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 3, useGrouping: false })
-
-/** Acepta coma o punto decimal; devuelve NaN si el texto no es un número completo. */
-function parseNumber(text: string) {
-  const clean = text.trim().replace(/\s/g, '').replace(',', '.')
-  return /^-?(\d+\.?\d*|\.\d+)$/.test(clean) ? Number(clean) : NaN
-}
-
-function NumberField({ name, value, onChange, range, maxOverride, hint }: {
-  name: NumericField; value: number; onChange: (name: NumericField, value: number) => void; range?: boolean
-  maxOverride?: number; hint?: string
-}) {
-  const { label, unit, min, step, ceiling } = fieldDetails[name]
-  const max = maxOverride ?? fieldDetails[name].max
-  // Borrador de texto: permite borrar el campo, escribir con coma y pasar por valores intermedios.
-  const [draft, setDraft] = useState<string | null>(null)
-  const text = draft ?? fieldNumbers.format(value)
-  const parsed = parseNumber(text)
-  const problem = draft === null ? '' : Number.isNaN(parsed)
-    ? 'Escribe un número.'
-    : parsed < min || parsed > max ? `Debe estar entre ${fieldNumbers.format(min)} y ${fieldNumbers.format(max)}${unit ? ` ${unit}` : ''}.` : ''
-  function commit(textValue: string) {
-    const number = parseNumber(textValue)
-    if (!Number.isNaN(number) && number >= min && number <= max && number !== value) onChange(name, number)
-  }
-  function finish() {
-    const number = parseNumber(text)
-    if (!Number.isNaN(number)) {
-      const clamped = Math.min(max, Math.max(min, number))
-      if (clamped !== value) onChange(name, clamped)
-    }
-    setDraft(null)
-  }
-  function nudge(direction: number) {
-    const next = Math.min(max, Math.max(min, Number((value + direction * step).toFixed(3))))
-    setDraft(null)
-    if (next !== value) onChange(name, next)
-  }
-  const top = Math.min(fieldDetails[name].max, Math.max(value, ceiling))
-  return <div className="number-field">
-    <label htmlFor={name}>{label}</label>
-    <div className={`input-wrap${problem ? ' input-invalid' : ''}`}><input id={name} type="text" inputMode="decimal" autoComplete="off"
-      value={text} aria-invalid={!!problem} aria-describedby={problem || hint ? `${name}-help` : undefined}
-      onFocus={(event) => event.target.select()}
-      onChange={(event) => { setDraft(event.target.value); commit(event.target.value) }}
-      onBlur={finish}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') { finish(); (event.target as HTMLInputElement).blur() }
-        else if (event.key === 'Escape') { setDraft(null); (event.target as HTMLInputElement).blur() }
-        else if (event.key === 'ArrowUp') { event.preventDefault(); nudge(event.shiftKey ? 10 : 1) }
-        else if (event.key === 'ArrowDown') { event.preventDefault(); nudge(event.shiftKey ? -10 : -1) }
-      }} />
-      {unit && <span>{unit}</span>}</div>
-    {(problem || hint) && <small id={`${name}-help`} className={problem ? 'field-error' : 'field-hint'}>{problem || hint}</small>}
-    {range && <input className="value-range" type="range" min={min} max={top} step={step} value={Math.min(value, top)}
-      style={{ '--position': `${Math.max(0, Math.min(100, (value - min) / (top - min) * 100))}%` } as React.CSSProperties}
-      onChange={(event) => { setDraft(null); onChange(name, Math.min(max, Number(event.target.value))) }} aria-label={label} />}
-  </div>
-}
-
-export function Simulation({ input, onInput, method, setMethod, onReset, composition }: {
-  input: RunoffInput; onInput: (input: RunoffInput) => void; method: Method; setMethod: (method: Method) => void; onReset: () => void
-  composition?: { effective_coefficient: number; effective_curve_number: number; remainder_pct: number }
-}) {
-  const [showComposition, setComposition] = useState(false)
-  const remainder = Math.max(0, 100 - input.impervious_pct - input.vegetation_pct)
-  function update(field: NumericField, value: number) {
-    const next = { ...input, [field]: value }
-    if (field === 'duration_minutes' || field === 'intensity_mm_h') {
-      next.precipitation_mm = Number((next.duration_minutes * next.intensity_mm_h / 60).toFixed(2))
-    }
-    onInput(next)
-  }
-  return <section className="card simulation">
-    <CardHeader title="Parámetros" subtitle="Ajusta el evento de lluvia" icon={<Settings2 size={18} />} />
-    <div className="simulation-body">
-      <div className="field-caption">Método de escorrentía</div>
-      <div className="segmented" role="group" aria-label="Método de escorrentía">
-        <button type="button" className={method === 'rational' ? 'selected' : ''} onClick={() => setMethod('rational')} aria-pressed={method === 'rational'}>Racional</button>
-        <button type="button" className={method === 'scs_cn' ? 'selected' : ''} onClick={() => setMethod('scs_cn')} aria-pressed={method === 'scs_cn'}>SCS-CN</button>
-      </div>
-      <NumberField name="intensity_mm_h" value={input.intensity_mm_h} onChange={update} range />
-      <NumberField name="duration_minutes" value={input.duration_minutes} onChange={update} range />
-      <NumberField name="precipitation_mm" value={input.precipitation_mm} onChange={update} />
-      <div className="input-divider" />
-      {Math.abs(input.precipitation_mm - input.intensity_mm_h * input.duration_minutes / 60) > 0.02 && <p className="muted compact">El acumulado se editó por separado. El pico racional usa la intensidad ingresada.</p>}
-      <NumberField name={method === 'rational' ? 'runoff_coefficient' : 'curve_number'} value={method === 'rational' ? input.runoff_coefficient : input.curve_number} onChange={update} />
-      {method === 'scs_cn' && <label className="select-field">Humedad antecedente
-        <select value={input.moisture} onChange={(event) => onInput({ ...input, moisture: event.target.value as RunoffInput['moisture'] })}>
-          <option value="dry">Seca (I)</option><option value="normal">Normal (II)</option><option value="wet">Húmeda (III)</option>
-        </select>
-      </label>}
-      {method === 'scs_cn' && <NumberField name="initial_abstraction_ratio" value={input.initial_abstraction_ratio} onChange={update} />}
-      <button className="text-button composition-toggle" type="button" onClick={() => setComposition(!showComposition)} aria-expanded={showComposition}>
-        {showComposition ? 'Ocultar configuración del área' : 'Configurar área y cobertura'} <ArrowRight size={14} />
-      </button>
-      {showComposition && <div className="composition">
-        <NumberField name="area_km2" value={input.area_km2} onChange={update} hint="Área sobre la que se calculan el caudal pico y el volumen." />
-        <NumberField name="concentration_minutes" value={input.concentration_minutes} onChange={update} hint="Tiempo que tarda en llegar a la salida el agua del punto más lejano." />
-        <NumberField name="impervious_pct" value={input.impervious_pct} onChange={update} range maxOverride={100 - input.vegetation_pct} />
-        <NumberField name="vegetation_pct" value={input.vegetation_pct} onChange={update} range maxOverride={100 - input.impervious_pct} />
-        <div className="composition-bar" aria-label={`Composición del área: ${format(input.impervious_pct, 0)} % impermeable, ${format(input.vegetation_pct, 0)} % vegetación, ${format(remainder, 0)} % resto`}>
-          <i style={{ width: `${input.impervious_pct}%`, background: '#8a8f98' }} />
-          <i style={{ width: `${input.vegetation_pct}%`, background: '#4f9d69' }} />
-          <i style={{ width: `${remainder}%`, background: '#c9b48a' }} />
-        </div>
-        <dl className="composition-legend">
-          <dt><i style={{ background: '#8a8f98' }} />Impermeable</dt><dd>{format(input.impervious_pct, 0)} % · C 0,90 · CN 98</dd>
-          <dt><i style={{ background: '#4f9d69' }} />Vegetación</dt><dd>{format(input.vegetation_pct, 0)} % · C 0,20 · CN 61</dd>
-          <dt><i style={{ background: '#c9b48a' }} />Resto del área</dt><dd>{format(remainder, 0)} % · {method === 'rational' ? `C ${format(input.runoff_coefficient, 2)}` : `CN ${format(input.curve_number, 0)}`} (arriba)</dd>
-          {composition && <><dt><b>Valor ponderado</b></dt><dd><b>{method === 'rational' ? `C = ${format(composition.effective_coefficient, 2)}` : `CN = ${format(composition.effective_curve_number, 1)}`}</b></dd></>}
-        </dl>
-        <p>El resultado usa el promedio ponderado por área de las tres partes. Los valores de C y CN de la superficie impermeable y de la vegetación son típicos de referencia y no se editan aquí.</p>
-      </div>}
-      <button type="button" className="button reset-button" onClick={onReset}>Restablecer parámetros</button>
-    </div>
-  </section>
 }
 
 export const scenarios = [
@@ -297,10 +165,14 @@ export function Precipitation({ rain, data, source, busy, error, band, setBand, 
             </select>
           </label>
         </div>}
-        <div className="action-row precipitation-parameters">
-          <label>Tamaño de celda (m)<input type="number" min="50" step="50" value={cell} onChange={(event) => setCell(Number(event.target.value))} /></label>
-          <label>Intervalo de isoyetas (mm)<input type="number" min="0.1" step="0.1" value={band} onChange={(event) => setBand(Number(event.target.value))} /></label>
-          <label>Potencia IDW<input type="number" min="0.1" max="10" step="0.1" value={power} onChange={(event) => setPower(Number(event.target.value))} /></label>
+        <div className="param-grid">
+          <NumericField id="cell_size" label="Tamaño de celda IDW" unit="m" value={cell} min={10} max={5000} step={50} onChange={setCell}
+            hint="Entre 10 y 5000 m. Celdas más pequeñas: isoyetas más suaves, cálculo más lento." />
+          <NumericField id="band_width" label="Intervalo de isoyetas" unit="mm" value={band} min={0} positive max={1000} step={0.5} onChange={setBand}
+            hint="Separación entre isoyetas; debe ser mayor que 0." />
+          <NumericField id="idw_power" label="Potencia IDW" value={power} min={0} positive max={10} step={0.1} onChange={setPower}
+            presets={[{ label: '1', value: 1 }, { label: '2 (usual)', value: 2 }, { label: '3', value: 3 }]}
+            hint="Peso de la distancia: valores altos dan más peso a la estación más cercana." />
           <button className="button button-primary" type="button" disabled={busy || !data?.stations.length} onClick={onCalculate}><Calculator size={16} />{busy ? 'Procesando…' : 'Calcular precipitación'}</button>
         </div>
         {!!data?.stations.length && <Table rows={data.stations as unknown as Record<string, unknown>[]} columns={[['id', 'Punto'], ['longitude', 'Longitud'], ['latitude', 'Latitud'], ['precipitation_mm', 'Precipitación (mm)']]} />}
@@ -342,7 +214,7 @@ export function Methodology({ result }: { result: Runoff | null }) {
     { method: 'Racional', balance: result?.rational.water_balance },
     { method: 'SCS-CN', balance: result?.scs_cn.water_balance },
   ].flatMap(({ method, balance }) => balance ? [{
-    method, residual: balance.residual_m3, relative: balance.relative_error * 100,
+    method, residual: balance.residual_m3 + 0, relative: balance.relative_error * 100,
     status: balance.within_tolerance ? 'Dentro de tolerancia' : 'Fuera de tolerancia',
   }] : [])
   return <section className="card">
