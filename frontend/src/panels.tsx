@@ -33,15 +33,15 @@ export function CardHeader({ title, subtitle, icon, children }: {
 }
 
 export const scenarios = [
-  { id: 'reference', name: 'De referencia', label: 'Referencia', color: '#15a99e', changes: {} },
-  { id: 'low', name: 'Lluvia de baja intensidad', label: 'Baja', color: '#82c1c7', changes: { intensity_mm_h: 12 } },
-  { id: 'moderate', name: 'Lluvia moderada', label: 'Moderada', color: '#54aebd', changes: { intensity_mm_h: 28 } },
-  { id: 'high', name: 'Lluvia intensa', label: 'Intensa', color: '#3795b1', changes: { intensity_mm_h: 70 } },
-  { id: 'extraordinary', name: 'Precipitación extraordinaria', label: 'Extraordinaria', color: '#355f99', changes: { intensity_mm_h: 115 } },
-  { id: 'urban', name: 'Incremento de urbanización', label: 'Urbanización', color: '#7f73b6', changes: { impervious_pct: 50, vegetation_pct: 15 } },
-  { id: 'impervious', name: 'Más superficies impermeables', label: 'Impermeable', color: '#996ca8', changes: { impervious_pct: 70, vegetation_pct: 10 } },
-  { id: 'vegetation', name: 'Recuperación de cobertura vegetal', label: 'Vegetación', color: '#409f77', changes: { impervious_pct: 10, vegetation_pct: 65 } },
-  { id: 'permeable', name: 'Superficies permeables', label: 'Permeable', color: '#579d87', changes: { impervious_pct: 5, vegetation_pct: 30, runoff_coefficient: 0.33, curve_number: 67 } },
+  { id: 'reference', name: 'De referencia', label: 'Referencia', color: '#3fae8a', changes: {} },
+  { id: 'low', name: 'Lluvia de baja intensidad', label: 'Baja', color: '#94d5e8', changes: { intensity_mm_h: 12 } },
+  { id: 'moderate', name: 'Lluvia moderada', label: 'Moderada', color: '#5bbcd8', changes: { intensity_mm_h: 28 } },
+  { id: 'high', name: 'Lluvia intensa', label: 'Intensa', color: '#2fa3c4', changes: { intensity_mm_h: 70 } },
+  { id: 'extraordinary', name: 'Precipitación extraordinaria', label: 'Extraordinaria', color: '#176a87', changes: { intensity_mm_h: 115 } },
+  { id: 'urban', name: 'Incremento de urbanización', label: 'Urbanización', color: '#7d8a86', changes: { impervious_pct: 50, vegetation_pct: 15 } },
+  { id: 'impervious', name: 'Más superficies impermeables', label: 'Impermeable', color: '#46524f', changes: { impervious_pct: 70, vegetation_pct: 10 } },
+  { id: 'vegetation', name: 'Recuperación de cobertura vegetal', label: 'Vegetación', color: '#3a8a5c', changes: { impervious_pct: 10, vegetation_pct: 65 } },
+  { id: 'permeable', name: 'Superficies permeables', label: 'Permeable', color: '#7cc49a', changes: { impervious_pct: 5, vegetation_pct: 30, runoff_coefficient: 0.33, curve_number: 67 } },
 ] as const
 
 export function scenarioInput(base: RunoffInput, scenario: typeof scenarios[number]): RunoffInput {
@@ -108,7 +108,7 @@ export function Comparison({ rows, method, detailed, onOpen }: { rows: ScenarioR
         </div>
         {chartError && <Notice warning>{chartError}</Notice>}
         {detailed && <Table columns={[
-          ['escenario', 'Escenario'], ['lluvia_mm', 'Lluvia (mm)'], ['pico_m3_s', 'Pico (m³/s)'], ['volumen_m3', 'Volumen (m³)'], ['escorrentia_mm', 'Escorrentía (mm)'],
+          ['escenario', 'Escenario'], ['impermeable_pct', 'Impermeable (%)'], ['lluvia_mm', 'Lluvia (mm)'], ['coef_Q_P', 'Q/P'], ['pico_m3_s', 'Pico (m³/s)'], ['volumen_m3', 'Volumen (m³)'], ['escorrentia_mm', 'Escorrentía (mm)'],
         ]} rows={scenarioRows(rows, method)} />}
       </> : <p className="muted">Calculando los escenarios de comparación…</p>}
     </div>
@@ -116,13 +116,16 @@ export function Comparison({ rows, method, detailed, onOpen }: { rows: ScenarioR
 }
 
 export function scenarioRows(rows: ScenarioResult[], method: Method) {
+  const round = (value: number | null | undefined, digits: number) => value == null ? null : Number(value.toFixed(digits))
   return rows.map(({ scenario, input, result }) => ({
     escenario: scenario.name,
-    lluvia_mm: input.precipitation_mm,
-    pico_m3_s: result[method].peak_m3_s,
-    volumen_m3: result[method].volume_m3,
-    escorrentia_mm: result[method].runoff_mm,
-    perdidas_mm: result[method].losses_mm,
+    impermeable_pct: round(input.impervious_pct, 1),
+    vegetacion_pct: round(input.vegetation_pct, 1),
+    lluvia_mm: round(input.precipitation_mm, 2),
+    escorrentia_mm: round(result[method].runoff_mm, 3),
+    coef_Q_P: round(input.precipitation_mm > 0 ? result[method].runoff_mm / input.precipitation_mm : 0, 3),
+    pico_m3_s: round(result[method].peak_m3_s, 3),
+    volumen_m3: round(result[method].volume_m3, 1),
   }))
 }
 
@@ -323,7 +326,7 @@ export function Learning() {
   </section>
 }
 
-export function Reports({ rows, geography, method, runoff, rain }: { rows: ScenarioResult[]; geography?: Geography; method: Method; runoff: Runoff | null; rain: RainResult | null }) {
+export function Reports({ rows, geography, method, runoff, rain, input }: { rows: ScenarioResult[]; geography?: Geography; method: Method; runoff: Runoff | null; rain: RainResult | null; input: RunoffInput }) {
   const [dataset, setDataset] = useState('escenarios')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState('')
@@ -337,6 +340,7 @@ export function Reports({ rows, geography, method, runoff, rain }: { rows: Scena
     try { await download(`/api/export/${format}`, `hydropamplona.${format}`, {
       title: `HydroPamplona AI · ${datasetName}`,
       rows: reportRows, geography,
+      hydrology: input, method, dataset: datasetName,
     }) }
     catch (error) { setError((error as Error).message) }
     finally { setLoading('') }
@@ -353,14 +357,14 @@ export function Reports({ rows, geography, method, runoff, rain }: { rows: Scena
       </label>
       <div className="report-options">
         {[
-          ['pdf', 'Informe técnico', 'Resumen de los resultados seleccionados'],
-          ['xlsx', 'Excel', 'Tabla para hoja de cálculo'],
+          ['pdf', 'Informe técnico (PDF)', 'Memoria de cálculo: entradas, ecuaciones, resultados, hidrograma, validez y anexo'],
+          ['xlsx', 'Excel', 'Hojas de parámetros, resultados por método y tabla seleccionada'],
           ['csv', 'CSV', 'Tabla de resultados con formato abierto'],
           ['geojson', 'GeoJSON', 'Capas activas de precipitación o cuenca'],
           ['gpkg', 'GeoPackage', 'Capas activas para QGIS'],
         ].map(([extension, name, description]) => <div className="report-option" key={extension}>
           <FileSpreadsheet size={21} /><div><strong>{name}</strong><span>{description}</span></div>
-          <button type="button" className="button button-small" disabled={!!loading || (['gpkg', 'geojson'].includes(extension) ? !geography : !reportRows.length)} onClick={() => void report(extension)}
+          <button type="button" className="button button-small" disabled={!!loading || (['gpkg', 'geojson'].includes(extension) ? !geography : extension === 'csv' ? !reportRows.length : false)} onClick={() => void report(extension)}
             aria-label={`Descargar ${name}`}>{loading === extension ? '…' : <ArrowDownToLine size={16} />}</button>
         </div>)}
         <div className="report-option"><Waves size={21} /><div><strong>Memoria de cálculo</strong><span>Resultados e intermedios en JSON</span></div>

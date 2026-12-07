@@ -1,10 +1,12 @@
 /** Introducción: contexto hidrológico y geológico de Pamplona y por qué se modela.
  *
  * Cada dato lleva su fuente. Las cifras marcadas «plataforma» salen de los datos que procesa
- * HydroPamplona (DEM, coberturas, NASA POWER); las marcadas [verificar] provienen de fuentes
- * secundarias y deben contrastarse con el documento oficial antes de usarse en diseño.
+ * HydroPamplona (DEM, coberturas, NASA POWER). Solo se incluyen datos que se pueden comprobar en
+ * una fuente primaria u oficial enlazada (SGC, Minambiente, Corponor, Gobernación, IDEAM) o en
+ * publicaciones académicas. Se retiraron las cifras en que las fuentes discrepan o que solo
+ * aparecen en fuentes secundarias (longitud del río, altitud del nacimiento, Aa/Av).
  */
-import { ArrowRight, BookOpen, CloudRain, Droplets, Layers, Mountain, ShieldAlert, Waves } from 'lucide-react'
+import { ArrowRight, BookOpen, Building2, CloudRain, Droplets, Layers, Mountain, ShieldAlert, Waves } from 'lucide-react'
 import ClimateContext from './ClimateContext'
 
 type Source = { id: number; label: string; url: string }
@@ -18,17 +20,10 @@ const sources: Source[] = [
   { id: 6, label: 'Minambiente — Estado actual del páramo de Santurbán, capítulo 3 (estación ISER Pamplona, 2340 m)', url: 'https://santurban.minambiente.gov.co/images/Pdf_santurban/antecedentes/Estado-Actual-Paramo-Santurban_Capitulo3.pdf' },
   { id: 7, label: 'Corponor — POMCA del río Pamplonita, tomo IV: análisis y síntesis', url: 'https://corponor.gov.co/publica_recursos/pomca/TOMO_IV_SINTESIS_Y_ANALISIS_SITUACIONAL.pdf' },
   { id: 8, label: 'Gobernación de Norte de Santander — Balance de gestión 2020-2023, Secretaría de Agua Potable', url: 'https://administrador.nortedesantander.gov.co/wp-content/uploads/2023/11/BALANCE-DE-GESTION-2020-2023-SECRETARIA-DE-AGUA-POTABLE-Y-SANEAMIENTO-BASICO.pdf' },
-  { id: 9, label: 'Cúcuta Nuestra — Río Pamplonita: nacimiento, recorrido y cuenca', url: 'https://cucutanuestra.com/temas/geografia/rio_pamplonita_.htm' },
-  { id: 10, label: 'Wikipedia — Pamplonita River (longitud de 155 km) [verificar]', url: 'https://en.wikipedia.org/wiki/Pamplonita_River' },
-  { id: 11, label: 'Revista Boletín de Ciencias de la Tierra (UNAL) — Pamplona en zona de amenaza sísmica alta (Aa 0,30; Av 0,25) [verificar]', url: 'https://revistas.unal.edu.co/index.php/rbct/article/download/85411/87703?inline=1' },
-  { id: 12, label: 'SGC — Sistema de consulta de la amenaza sísmica de Colombia', url: 'https://amenazasismica.sgc.gov.co/portal/sites/' },
-  { id: 13, label: 'SGC — El devastador sismo de Cúcuta cumple 150 años', url: 'https://www2.sgc.gov.co/Noticias/Paginas/El-devastador-sismo-de-Cucuta-cumple-150-anos.aspx' },
-  { id: 14, label: 'El Tiempo — Los seis terremotos más fuertes registrados en Colombia', url: 'https://www.eltiempo.com/vida/ciencia/estos-son-los-seis-terremotos-mas-fuertes-que-se-han-registrado-en-colombia-738263' },
-  { id: 15, label: 'La Opinión — Emergencias por lluvias en Norte de Santander', url: 'https://laopinion.co/region/emergencias-por-lluvias-en-norte-de-santander-dejan-vias-cerradas-alertas-y-riesgo-en-varios' },
-  { id: 16, label: '724 Noticias — Alerta máxima: río Pamplonita en niveles críticos (abril de 2026)', url: 'https://724noticias.com.co/2026/04/26/alerta-maxima-en-norte-de-santander-rio-pamplonita-en-niveles-criticos-por-lluvias/' },
-  { id: 17, label: 'La Opinión — ¿Por qué se está «abriendo» la tierra en Norte de Santander?', url: 'https://laopinion.co/premium/region/por-que-se-esta-abriendo-la-tierra-en-norte-de-santander' },
-  { id: 18, label: 'Britannica — Pamplona, Colombia (altitud 2287 m; fundación en 1549)', url: 'https://britannica.com/place/Pamplona-Colombia' },
-  { id: 19, label: 'NASA POWER (MERRA-2), procesado en la plataforma: data/pamplona-nasa-power.json', url: 'https://power.larc.nasa.gov/' },
+  { id: 9, label: 'SGC — El devastador sismo de Cúcuta cumple 150 años', url: 'https://www2.sgc.gov.co/Noticias/Paginas/El-devastador-sismo-de-Cucuta-cumple-150-anos.aspx' },
+  { id: 10, label: 'SGC — Sistema de consulta de la amenaza sísmica de Colombia (consulta oficial de Aa y Av)', url: 'https://amenazasismica.sgc.gov.co/portal/sites/' },
+  { id: 11, label: 'Britannica — Pamplona, Colombia (fundación en 1549)', url: 'https://britannica.com/place/Pamplona-Colombia' },
+  { id: 12, label: 'NASA POWER (MERRA-2), procesado en la plataforma: data/pamplona-nasa-power.json', url: 'https://power.larc.nasa.gov/' },
 ]
 
 function Ref({ ids }: { ids: number[] }) {
@@ -36,14 +31,14 @@ function Ref({ ids }: { ids: number[] }) {
 }
 
 const facts = [
-  { icon: Mountain, value: '≈ 2300 m', label: 'Altitud de la cabecera', note: <>Las fuentes dan 2200 – 2340 m; la estación ISER del IDEAM está a 2340 m<Ref ids={[6, 18]} />. El DTM urbano de la plataforma va de 2182 a 2748 m.</> },
+  { icon: Mountain, value: '2182 – 2748 m', label: 'Relieve del casco urbano', note: <>Plataforma: DTM IGAC de 4 m. La estación climatológica ISER del IDEAM está a 2340 m<Ref ids={[6]} />.</> },
   { icon: Waves, value: '≈ 36 km²', label: 'Cuenca del Pamplonita a la salida de la ciudad', note: <>Plataforma: D8 sobre el DEM municipal (36,1 km²) y Global Watershed / MERIT-Hydro (36,4 km²).</> },
-  { icon: CloudRain, value: '≈ 1180 mm/año', label: 'Lluvia regional, régimen bimodal', note: <>Reanálisis NASA POWER 1981-2025 (celda de ~55 × 69 km): picos en abril-mayo y octubre-noviembre<Ref ids={[19, 6]} />. No reemplaza las estaciones IDEAM.</> },
-  { icon: ShieldAlert, value: 'Alta', label: 'Amenaza sísmica (NSR-10)', note: <>Aa = 0,30 y Av = 0,25 según fuente secundaria<Ref ids={[11]} /> [verificar en el Apéndice A-4 o en el SGC<Ref ids={[12]} />].</> },
+  { icon: CloudRain, value: '≈ 1180 mm/año', label: 'Lluvia regional, régimen bimodal', note: <>Reanálisis NASA POWER 1981-2025 (celda de ~55 × 69 km): picos en abril-mayo y octubre-noviembre<Ref ids={[12, 6]} />. No reemplaza las estaciones IDEAM.</> },
+  { icon: Building2, value: '49 %', label: 'Superficie impermeable del casco urbano', note: <>Plataforma: malla de simulación de 8 m con coberturas IGAC/WorldCover; CN medio 84,6 con suelo hidrológico C supuesto.</> },
 ]
 
 const flow = [
-  { title: 'Páramo y cuenca alta', text: 'Nacimiento del Pamplonita (~3000 – 3300 m)' },
+  { title: 'Cuenca alta', text: 'Nacimiento del Pamplonita en el municipio de Pamplona' },
   { title: 'Laderas empinadas', text: 'Roca metamórfica fracturada y suelos residuales' },
   { title: 'Ciudad compacta', text: 'Techos y calles impermeables concentran el agua' },
   { title: 'Quebradas urbanas', text: 'El Escorial, Monteadentro → río Pamplonita' },
@@ -57,9 +52,9 @@ export default function ContextPage({ onStart }: { onStart: (page: 'panel' | 'ci
         <span className="ctx-kicker">Introducción · Contexto del proyecto</span>
         <h2>Una ciudad en la cabecera de una cuenca andina</h2>
         <p>
-          Pamplona (Norte de Santander) se fundó en 1549 en el valle del Espíritu Santo, rodeado de cerros<Ref ids={[18]} />.
-          Está a unos 2300 m de altitud, a pocos kilómetros del nacimiento del río Pamplonita, que la atraviesa y sigue cerca de 155 km
-          hasta el río Zulia, en la gran cuenca del Catatumbo, que drena al lago de Maracaibo<Ref ids={[9, 10, 5]} />.
+          Pamplona (Norte de Santander) se fundó en 1549<Ref ids={[11]} />. El casco urbano ocupa un valle entre 2182 y 2748 m de altitud,
+          en la cuenca alta del río Pamplonita, que nace en el mismo municipio, atraviesa la ciudad y desemboca en el río Zulia,
+          dentro de la gran cuenca del Catatumbo<Ref ids={[5, 7]} />.
           Lo que pasa con la lluvia en Pamplona es, literalmente, el comienzo de la historia hídrica de buena parte del departamento.
         </p>
         <div className="ctx-actions">
@@ -76,8 +71,8 @@ export default function ContextPage({ onStart }: { onStart: (page: 'panel' | 'ci
         <rect width="320" height="180" fill="url(#ctx-sky)" />
         {Array.from({ length: 14 }, (_, k) => <line key={k} className="ctx-drop" x1={20 + k * 21} y1={8 + (k % 3) * 6} x2={16 + k * 21} y2={22 + (k % 3) * 6} style={{ animationDelay: `${(k % 5) * 0.25}s` }} />)}
         <path d="M0 150 L40 70 L80 105 L120 52 L160 112 L200 60 L245 98 L285 58 L320 120 L320 180 L0 180 Z" fill="url(#ctx-hill)" opacity=".9" />
-        <path d="M0 165 C70 150 110 168 160 150 C210 132 250 160 320 142 L320 180 L0 180 Z" fill="#c9bfae" opacity=".95" />
-        {Array.from({ length: 10 }, (_, k) => <rect key={k} x={118 + k * 9} y={142 - (k % 3) * 4} width="7" height={10 + (k % 3) * 4} fill="#8e7e6c" />)}
+        <path d="M0 165 C70 150 110 168 160 150 C210 132 250 160 320 142 L320 180 L0 180 Z" fill="#d5ddda" opacity=".95" />
+        {Array.from({ length: 10 }, (_, k) => <rect key={k} x={118 + k * 9} y={142 - (k % 3) * 4} width="7" height={10 + (k % 3) * 4} fill="#8a9794" />)}
         <path className="ctx-river" d="M0 170 C60 160 110 176 160 162 C215 148 255 172 320 156" />
       </svg>
     </section>
@@ -100,10 +95,10 @@ export default function ContextPage({ onStart }: { onStart: (page: 'panel' | 'ci
       <section className="card ctx-section">
         <div className="card-heading"><div className="card-title"><span className="inline-icon"><Waves size={18} /></span><div><h2>Hidrología</h2><p>El río Pamplonita y su cuenca</p></div></div></div>
         <div className="panel-body ctx-text">
-          <p><b>Nacimiento.</b> El Pamplonita nace entre 3000 y 3300 m, en el páramo de Fontibón, cerro de Altogrande, cerca de Pamplona; las fuentes no coinciden en la altitud exacta<Ref ids={[9, 10]} />. Baja por un valle estrecho y profundo, donde los deslizamientos sobre el cauce son frecuentes y aportan sedimento que llega hasta Cúcuta<Ref ids={[9, 7]} />.</p>
-          <p><b>Agua para la región.</b> La vertiente del Pamplonita alimenta los acueductos de Pamplona, Pamplonita, Herrán, Chinácota, Bochalema, Los Patios, Villa del Rosario y Cúcuta<Ref ids={[8]} />. Pamplona es además el primer centro urbano que vierte aguas residuales al río<Ref ids={[9]} />: lo que se decide en la cabecera repercute aguas abajo.</p>
-          <p><b>Lluvia.</b> El régimen es bimodal, controlado por el paso de la Zona de Convergencia Intertropical: llueve más en abril-mayo y en octubre-noviembre<Ref ids={[6]} />. En la cuenca la lluvia anual va de unos 900 mm en el valle seco a unos 2700 mm en el norte<Ref ids={[5]} />. Para Pamplona, el reanálisis da cerca de 1180 mm/año<Ref ids={[19]} />. Sirve como contexto, pero suaviza los aguaceros convectivos cortos que son justamente los que generan las crecientes urbanas.</p>
-          <p><b>Crecientes recientes.</b> En abril de 2026 se declaró alerta máxima en la cuenca del Pamplonita; entre los municipios afectados se reportó Pamplona<Ref ids={[16]} />. La prensa regional también ha descrito arroyos que se formaron en el casco urbano e inundaron barrios principales<Ref ids={[15]} />.</p>
+          <p><b>Cuenca.</b> El río Pamplonita pertenece a la gran cuenca del Catatumbo y a la cuenca mayor del río Zulia; su cuenca está ordenada por el POMCA que adoptó Corponor<Ref ids={[5, 7]} />. Pamplona está en la cabecera: el río nace en el municipio y atraviesa la ciudad antes de llegar a los demás centros urbanos de la cuenca.</p>
+          <p><b>Agua para la región.</b> La vertiente del Pamplonita alimenta los acueductos de Pamplona, Pamplonita, Herrán, Chinácota, Bochalema, Los Patios, Villa del Rosario y Cúcuta<Ref ids={[8]} />: lo que se decide en la cabecera repercute aguas abajo.</p>
+          <p><b>Lluvia.</b> El régimen es bimodal, controlado por el paso de la Zona de Convergencia Intertropical: llueve más en abril-mayo y en octubre-noviembre<Ref ids={[6]} />. En la cuenca la lluvia anual va de unos 900 mm en el valle seco a unos 2700 mm en el norte<Ref ids={[5]} />. Para Pamplona, el reanálisis da cerca de 1180 mm/año<Ref ids={[12]} />. Sirve como contexto, pero suaviza los aguaceros convectivos cortos que son justamente los que generan las crecientes urbanas.</p>
+
         </div>
       </section>
 
@@ -112,8 +107,8 @@ export default function ContextPage({ onStart }: { onStart: (page: 'panel' | 'ci
         <div className="panel-body ctx-text">
           <p><b>Rocas antiguas.</b> Pamplona está sobre el Macizo de Santander, un bloque de rocas ígneas y metamórficas. Las más antiguas son precámbricas (Neis de Bucaramanga: neis, esquisto y migmatita). Se suman los metasedimentos de la Formación Silgará (esquistos verdes y filitas), ortoneises y la Formación Floresta, del Devónico<Ref ids={[1, 4]} />.</p>
           <p><b>Tectónica activa.</b> La zona pertenece a la llamada Cuña o Indentor de Pamplona, deformada por cabalgamientos. Entre sus estructuras están la Falla de Chitagá-Pamplona y el sistema Pamplona-Las Mercedes<Ref ids={[2, 3]} />. Según el Boletín Geológico, el levantamiento del macizo continúa hasta hoy<Ref ids={[1]} />.</p>
-          <p><b>Sismos.</b> El terremoto de Cúcuta del 18 de mayo de 1875 causó daños considerables en Pamplona<Ref ids={[13, 14]} />. Una fuente secundaria ubica a la ciudad en zona de amenaza sísmica alta<Ref ids={[11]} />.</p>
-          <p><b>Qué implica para el agua.</b> Las rocas metamórficas fracturadas, con suelos residuales sobre laderas empinadas, infiltran poco cuando se saturan. Por eso la escorrentía es rápida, y los movimientos en masa aparecen cuando las lluvias son intensas y prolongadas<Ref ids={[17]} />. Esto es una inferencia general a partir de la geología regional: no reemplaza un estudio geotécnico local.</p>
+          <p><b>Sismos.</b> El terremoto de Cúcuta del 18 de mayo de 1875 causó daños considerables en Pamplona<Ref ids={[9]} />. Los coeficientes sísmicos de diseño (Aa, Av) deben tomarse de la NSR-10 o de la consulta oficial del SGC<Ref ids={[10]} />.</p>
+          <p><b>Qué implica para el agua.</b> Las rocas ígneas y metamórficas del macizo<Ref ids={[1, 4]} /> tienen, en general, baja permeabilidad primaria: el agua subterránea circula por fracturas y por la zona meteorizada. Sobre laderas empinadas esto favorece que la lluvia intensa se convierta pronto en escorrentía. Es una inferencia general de hidrogeología, no un estudio geotécnico local.</p>
         </div>
       </section>
     </div>
@@ -144,7 +139,7 @@ export default function ContextPage({ onStart }: { onStart: (page: 'panel' | 'ci
     <ClimateContext />
 
     <section className="card ctx-section">
-      <div className="card-heading"><div className="card-title"><span className="inline-icon"><BookOpen size={18} /></span><div><h2>Fuentes</h2><p>Los datos marcados [verificar] vienen de fuentes secundarias</p></div></div></div>
+      <div className="card-heading"><div className="card-title"><span className="inline-icon"><BookOpen size={18} /></span><div><h2>Fuentes</h2><p>Fuentes oficiales, académicas y datos procesados por la plataforma</p></div></div></div>
       <ol className="ctx-sources">
         {sources.map((source) => <li key={source.id} id={`fuente-${source.id}`}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.label}</a></li>)}
       </ol>

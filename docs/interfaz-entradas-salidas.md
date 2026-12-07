@@ -51,3 +51,30 @@ Todos los campos numéricos usan el componente `NumericField`:
   - El método racional entrega un solo valor de pico en t = Tc; se dibuja como línea de referencia, no como hidrograma.
   - No se añadieron ecuaciones nuevas.
 - **Comparación de métodos:** lámina, coeficiente equivalente Q/P, caudal pico y volumen.
+
+## Paleta hidrológica
+
+- Verde (vegetación): acento de la interfaz, botones principales, método racional en el hidrograma.
+- Azul claro (agua): lluvia, escorrentía, hidrograma SCS-CN, escenarios de intensidad creciente.
+- Grises neutros: superficies impermeables, pérdidas por infiltración y retención, texto secundario.
+- Blanco: tarjetas y fondo de trabajo.
+
+## Informe técnico (PDF) y Excel
+
+Al exportar, la interfaz envía los datos de entrada del escenario activo y el servidor **recalcula** los resultados con `/api/runoff` antes de armar el informe; así el documento nunca muestra cifras distintas de las del motor. El PDF es una memoria de cálculo con esta estructura:
+
+1. Resumen de resultados del método activo.
+2. Objeto y alcance (hidrología de evento, no modelo hidráulico).
+3. Datos de entrada con símbolo y unidad.
+4. Metodología y ecuaciones con los valores sustituidos: ponderación de coberturas, racional (HEC-22 §4.2.2), SCS-CN (TR-55 cap. 2, ajuste AMC de SWAT) e hidrograma triangular NRCS.
+5. Resultados: comparación de métodos, balance de volumen e hidrograma.
+6. Verificación de validez: área menor que 0,8 km², D mayor o igual que Tc, coherencia P = i·D, cierre del balance.
+7. Supuestos y limitaciones.
+8. Referencias.
+9. Anexo con la tabla seleccionada (escenarios, Thiessen o isoyetas).
+
+El Excel añade las hojas «Parámetros» y «Resultados» a la tabla seleccionada.
+
+## Verificación de los cálculos
+
+`tests/test_verificacion_resultados.py` compara la respuesta de la API con casos resueltos a mano: racional, SCS-CN, abstracción inicial, ponderación de coberturas, tiempo al pico, conservación del volumen del hidrograma triangular (tb = 2,67·tp), cierre del balance, indicadores derivados de la interfaz (P = i·D, L/s·ha) y valores finitos en los extremos de cada campo.
