@@ -16,6 +16,7 @@ import {
 import type { Catchment } from './SpatialAnalysis'
 import type { Basin, TerrainResult } from './types'
 import type { VersionInfo } from './version'
+import { NumericField } from './fields'
 import { loadSimGrid, RunoffSim, type RainEvent, type SimGrid } from './rainsim'
 
 type Mode = 'realista' | 'topografico' | 'hidrologico'
@@ -1209,13 +1210,14 @@ export default function CityView({ version, basin, onCatchment, onUseCatchment }
 
     {simOpen && <div className="city-card city-sim">
       <div className="city-card-head"><b>Simulación de lluvia y escorrentía</b><button type="button" className="city-icon" onClick={() => setSimOpen(false)} aria-label="Cerrar simulación"><X size={14} /></button></div>
-      <div className="city-field"><span>Precipitación total: <b>{rainMm} mm</b> {rainMm === 42 && duration === 60 ? '(estándar ilustrativo)' : ''}</span>
-        <input type="range" min={5} max={150} step={1} value={rainMm} onChange={(event) => setRainMm(Number(event.target.value))} />
-        <div className="city-chips">{[10, 25, 42, 60, 100].map((value) => <button type="button" key={value} className={rainMm === value ? 'active' : ''} onClick={() => setRainMm(value)}>{value} mm</button>)}</div>
-      </div>
-      <div className="city-row">
-        <label>Duración <select value={duration} onChange={(event) => setDuration(Number(event.target.value))}>{[15, 30, 60, 120, 180, 360].map((value) => <option key={value} value={value}>{value} min</option>)}</select></label>
-        <label>Humedad previa <select value={moisture} onChange={(event) => setMoisture(event.target.value as typeof moisture)}><option value="dry">seca (AMC I)</option><option value="normal">normal (AMC II)</option><option value="wet">húmeda (AMC III)</option></select></label>
+      <NumericField id="sim-p" label={<>Precipitación total {rainMm === 42 && duration === 60 ? <small>(estándar ilustrativo)</small> : null}</>} unit="mm" value={rainMm} min={0} positive max={500} step={1} slider sliderMax={150}
+        onChange={setRainMm} presets={[10, 25, 42, 60, 100].map((value) => ({ label: `${value}`, value }))} />
+      <NumericField id="sim-d" label="Duración" unit="min" value={duration} min={5} max={1440} step={5} slider sliderMax={360}
+        onChange={setDuration} presets={[15, 30, 60, 120, 180, 360].map((value) => ({ label: `${value}`, value }))} hint="Entre 5 y 1440 min." />
+      <div className="nf"><div className="nf-head"><label>Humedad previa</label></div>
+        <div className="segmented segmented-3" role="group" aria-label="Humedad previa">
+          {(['dry', 'normal', 'wet'] as const).map((value) => <button type="button" key={value} className={moisture === value ? 'selected' : ''} aria-pressed={moisture === value} onClick={() => setMoisture(value)}>{value === 'dry' ? 'Seca · I' : value === 'normal' ? 'Normal · II' : 'Húmeda · III'}</button>)}
+        </div>
       </div>
       <p className="city-note">Intensidad media {decimals.format(rainMm / (duration / 60))} mm/h. Para diseño se debe usar la curva IDF del IDEAM de la estación representativa y el período de retorno que exija la Resolución 0330 de 2017.</p>
       <div className="city-actions">
@@ -1282,10 +1284,8 @@ export default function CityView({ version, basin, onCatchment, onUseCatchment }
           <dt>Área de la huella</dt><dd>{decimals.format(selectedBuilding.a)} m²{selectedBuilding.a > 600 && <small>El polígono IGAC puede agrupar varias construcciones contiguas (bloque o manzana).</small>}</dd>
           <dt>Cota del terreno</dt><dd>{decimals.format(selectedBuilding.z0)} – {decimals.format(selectedBuilding.z1)} m (desnivel {decimals.format(selectedBuilding.z1 - selectedBuilding.z0)} m)</dd>
           <dt>Altura mostrada</dt><dd><span className="city-estimated">estimada, no medida</span>
-            <input type="number" min={1} max={80} step={0.5} value={overrides[selection.building!] ?? defaultHeight} onChange={(event) => {
-              const value = Number(event.target.value)
-              if (Number.isFinite(value) && value > 0) setOverrides({ ...overrides, [selection.building!]: value })
-            }} aria-label="Altura asignada" /> m
+            <NumericField id="altura-edificio" label="Altura asignada" unit="m" compact value={overrides[selection.building!] ?? defaultHeight} min={1} max={80} step={0.5}
+              onChange={(value) => setOverrides({ ...overrides, [selection.building!]: value })} hint="Entre 1 y 80 m (≈ 3 m por piso)." />
             {overrides[selection.building!] !== undefined && <button type="button" className="city-link" onClick={() => { const next = { ...overrides }; delete next[selection.building!]; setOverrides(next) }}>usar la altura por defecto</button>}
           </dd>
         </>}

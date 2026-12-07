@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowDownToLine, GitCompareArrows, MapPin } from 'lucide-react'
 import { api, download, format, saveLocal } from './api'
 import { CardHeader, Notice, scenarioInput, scenarios, Table } from './panels'
+import { NumericField } from './fields'
 import type { Basin, Geography, Method, RunoffInput } from './types'
 
 export type Coordinate = { longitude: number; latitude: number }
@@ -53,26 +54,34 @@ export function OutletPanel({ candidate, picking, togglePicking, result, error, 
   onRun: (coordinate: Coordinate) => void
   onApply: () => void
 }) {
-  const [longitude, setLongitude] = useState('')
-  const [latitude, setLatitude] = useState('')
+  // Centro de la cabecera municipal como valor inicial.
+  const [longitude, setLongitude] = useState(-72.6477)
+  const [latitude, setLatitude] = useState(7.3728)
   useEffect(() => {
     if (candidate) {
-      setLongitude(candidate.longitude.toFixed(7))
-      setLatitude(candidate.latitude.toFixed(7))
+      setLongitude(Number(candidate.longitude.toFixed(7)))
+      setLatitude(Number(candidate.latitude.toFixed(7)))
     }
   }, [candidate])
+  // Extensión del DEM municipal; un DEM cargado por el usuario puede estar en otra zona.
+  const outside = longitude < -72.85 || longitude > -72.5 || latitude < 7.23 || latitude > 7.5
 
   return <section className="card">
     <CardHeader title="Delimitar cuenca desde un punto de salida" subtitle="Área contribuyente derivada del DEM mediante D8" icon={<MapPin size={19} />} />
     <div className="panel-body module-stack">
-      <form className="action-row precipitation-parameters" onSubmit={(event) => {
+      <form className="param-grid" onSubmit={(event) => {
         event.preventDefault()
-        onRun({ longitude: Number(longitude), latitude: Number(latitude) })
+        onRun({ longitude, latitude })
       }}>
-        <button type="button" className="button" aria-pressed={picking} disabled={busy} onClick={togglePicking}>{picking ? 'Cancelar selección' : 'Elegir salida en el mapa'}</button>
-        <label>Longitud (°)<input type="number" step="any" min="-180" max="180" required disabled={busy} value={longitude} onChange={(event) => setLongitude(event.target.value)} /></label>
-        <label>Latitud (°)<input type="number" step="any" min="-90" max="90" required disabled={busy} value={latitude} onChange={(event) => setLatitude(event.target.value)} /></label>
-        <button type="submit" className="button button-primary" disabled={busy}>{busy ? 'Procesando…' : 'Delimitar cuenca'}</button>
+        <NumericField id="outlet_longitude" label="Longitud" unit="°" value={longitude} min={-180} max={180} step={0.0001} allowNegative disabled={busy}
+          onChange={setLongitude} hint="Al oeste de Greenwich la longitud es negativa (Pamplona ≈ −72,65°)." />
+        <NumericField id="outlet_latitude" label="Latitud" unit="°" value={latitude} min={-90} max={90} step={0.0001} allowNegative disabled={busy}
+          onChange={setLatitude} warning={outside ? 'El punto está fuera del DEM municipal de Pamplona (−72,85° a −72,50°; 7,23° a 7,50°). Solo sirve con un DEM propio que lo cubra.' : undefined}
+          hint="Grados decimales (WGS84)." />
+        <div className="param-actions">
+          <button type="button" className="button" aria-pressed={picking} disabled={busy} onClick={togglePicking}>{picking ? 'Cancelar selección' : 'Elegir salida en el mapa'}</button>
+          <button type="submit" className="button button-primary" disabled={busy}>{busy ? 'Procesando…' : 'Delimitar cuenca'}</button>
+        </div>
       </form>
       {picking && <p className="muted" role="status">Selecciona el punto de salida en el mapa 2D. También puedes escribir las coordenadas.</p>}
       {error && <Notice warning>{error}</Notice>}

@@ -1,19 +1,21 @@
 import { lazy, StrictMode, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowDownToLine, BarChart3, BookOpen, BrainCircuit, Building2, ChevronDown, ChevronRight, CloudRain, Droplets, FlaskConical, Gauge,
+  ArrowDownToLine, BarChart3, BookOpen, BrainCircuit, Building2, ChevronDown, ChevronRight, CloudRain, Droplets, FlaskConical,
   LayoutDashboard, Map as MapIcon, MapPin, Menu, Moon, SlidersHorizontal, Sun, Waves, X,
 } from 'lucide-react'
 import MapPanel from './MapPanel'
 import { OutletPanel, ScenarioMapPanel, type Catchment, type Coordinate, type ScenarioMap } from './SpatialAnalysis'
-import { api, format } from './api'
+import { api } from './api'
 import {
-  Comparison, Learning, Methodology, normalizeBasin, Notice, Precipitation, Reports, scenarioInput, scenarios, Simulation, Terrain,
+  Comparison, Learning, Methodology, normalizeBasin, Notice, Precipitation, Reports, scenarioInput, scenarios, Terrain,
 } from './panels'
 import type { ScenarioResult } from './panels'
 import type { Basin, Geography, Method, RainData, RainResult, Relief, Runoff, RunoffInput, TerrainResult, TerrainSource } from './types'
 import { useVersion, VersionBadge } from './version'
 import ClimateContext from './ClimateContext'
+import { Simulation } from './InputPanel'
+import { HydroResponse, KpiStrip } from './HydroResults'
 import './styles.css'
 
 const CityView = lazy(() => import('./CityView'))
@@ -71,6 +73,7 @@ function App() {
   const [hasMeasuredRain, setHasMeasuredRain] = useState(false)
   const [result, setResult] = useState<Runoff | null>(null)
   const [runoffError, setRunoffError] = useState('')
+  const [runoffBusy, setRunoffBusy] = useState(false)
   const [scenarioResults, setScenarioResults] = useState<ScenarioResult[]>([])
   const [boundary, setBoundary] = useState<Geography | null>(null)
   const [urban, setUrban] = useState<Geography | null>(null)
@@ -148,12 +151,13 @@ function App() {
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       setRunoffError('')
+      setRunoffBusy(true)
       api<Runoff>('/api/runoff', input, controller.signal).then(setResult).catch((error) => {
         if (!controller.signal.aborted) {
           setRunoffError(error.message)
           setResult(null)
         }
-      })
+      }).finally(() => { if (!controller.signal.aborted) setRunoffBusy(false) })
     }, 160)
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [input])
@@ -283,7 +287,7 @@ function App() {
   const settings = <Simulation input={input} onInput={(next) => {
     if (next.precipitation_mm !== input.precipitation_mm) setHasMeasuredRain(false)
     setInput(next)
-  }} method={method} setMethod={setMethod} onReset={reset} composition={result?.composition} />
+  }} method={method} setMethod={setMethod} onReset={reset} result={result} />
   const map = <MapPanel
     boundary={boundary} urban={urban} basin={basin} thiessen={rain?.thiessen} isohyets={rain?.isohyets}
     flow={terrain?.flow_paths} stations={rainData?.stations ?? []} relief={relief} synthetic={synthetic} dark={dark}
@@ -294,17 +298,8 @@ function App() {
     runoffDifference={page === 'escenarios' ? runoffMap?.map : undefined} runoffMethod={method}
     rainEvent={input}
   />
-  const kpis = [
-    { icon: CloudRain, label: 'Precipitación', value: format(input.precipitation_mm), unit: 'mm', tag: `${format(input.intensity_mm_h)} mm/h · ${format(input.duration_minutes)} min`, color: 'sky' },
-    { icon: Droplets, label: 'Escorrentía', value: format(value?.runoff_mm, 2), unit: 'mm', tag: 'Lámina directa', color: 'teal' },
-    { icon: Gauge, label: 'Caudal pico', value: format(value?.peak_m3_s, 2), unit: 'm³/s', tag: 'Estimación de evento', color: 'blue' },
-    { icon: Waves, label: 'Volumen de escorrentía', value: format(value?.volume_m3, 0), unit: 'm³', tag: `Área del escenario · ${format(input.area_km2, 3)} km²`, color: 'indigo' },
-  ]
-  const kpiGrid = <div className="kpi-grid">{kpis.map((item) => <article className="card kpi" key={item.label}>
-    <div className="kpi-top"><span className={`kpi-icon kpi-${item.color}`}><item.icon size={19} strokeWidth={1.9} /></span><h2>{item.label}</h2></div>
-    <div className="kpi-value">{item.value}<span>{item.unit}</span></div>
-    <p>{item.tag}</p>
-  </article>)}</div>
+  const kpiGrid = <KpiStrip input={input} result={result} method={method} busy={runoffBusy} />
+  const response = <HydroResponse input={input} result={result} method={method} />
   const selectedGeography: Geography | undefined = overlay === 'isohyets' && rain ? rain.isohyets : rain?.thiessen ?? asCollection(basin) ?? boundary ?? undefined
 
   return <div className="shell">
@@ -362,11 +357,11 @@ function App() {
         {['panel', 'escorrentia', 'escenarios'].includes(page) && <>
           <div className="provenance"><span /><div>{hasMeasuredRain ? 'Lluvia estimada con datos importados · demás parámetros de escenario' : 'Escenario ilustrativo · parámetros editables'}</div></div>
           {runoffError && <Notice warning>{runoffError}</Notice>}
-          {value?.warnings?.map((warning) => <Notice key={warning} warning>{warning}</Notice>)}
+          {page === 'escenarios' && value?.warnings?.map((warning) => <Notice key={warning} warning>{warning}</Notice>)}
         </>}
         {page === 'panel' && <>
           {kpiGrid}
-          <div className="dashboard-grid"><div className="module-stack">{map}<Comparison rows={scenarioResults} method={method} onOpen={() => go('escenarios')} /></div>{settings}</div>
+          <div className="dashboard-grid"><div className="module-stack">{response}{map}<Comparison rows={scenarioResults} method={method} onOpen={() => go('escenarios')} /></div>{settings}</div>
         </>}
         {page === 'territorio' && <div className="module-stack">
           <OutletPanel candidate={outletCandidate} picking={pickingOutlet} togglePicking={() => setPickingOutlet(!pickingOutlet)}
@@ -394,7 +389,7 @@ function App() {
           <div id="mapa-precipitacion">{map}</div>
           <ClimateContext />
         </div>}
-        {page === 'escorrentia' && <>{kpiGrid}<div className="dashboard-grid runoff-grid"><Methodology result={result} />{settings}</div></>}
+        {page === 'escorrentia' && <>{kpiGrid}<div className="dashboard-grid runoff-grid"><div className="module-stack">{response}<Methodology result={result} /></div>{settings}</div></>}
         {page === 'escenarios' && <div className="module-stack"><div className="action-row">
           <SlidersHorizontal size={18} /><select aria-label="Método comparado" value={method} onChange={(event) => setMethod(event.target.value as Method)}><option value="rational">Método racional</option><option value="scs_cn">Método SCS-CN</option></select>
         </div><Comparison rows={scenarioResults} method={method} detailed onOpen={() => {}} />

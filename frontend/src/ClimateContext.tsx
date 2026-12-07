@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+const one = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+
 interface PowerSummary {
   consulta: { diaria: string; horaria: string }
   celda: { elevacion_media_m: number; nota: string }
@@ -36,11 +38,11 @@ export default function ClimateContext() {
               <text x={11 + index * 19.5} y={106} textAnchor="middle">{MONTHS[index]}</text></g>
           })}
         </svg>
-        <figcaption>Media mensual {data.consulta.diaria.slice(0, 4)}–{data.consulta.diaria.slice(-8, -4)} · <b>{data.precipitacion.anual_media_mm} mm/año</b></figcaption>
+        <figcaption>Media mensual {data.consulta.diaria.slice(0, 4)}–{data.consulta.diaria.slice(-8, -4)} · <b>{one.format(data.precipitacion.anual_media_mm)} mm/año</b></figcaption>
       </figure>
       <table>
         <thead><tr><th>Duración</th><th>Máx. anual medio</th><th>Mayor registrado</th></tr></thead>
-        <tbody>{durations.map(([key, values]) => <tr key={key}><td>{key}</td><td>{mean(Object.values(values)).toFixed(1)} mm</td><td>{Math.max(...Object.values(values)).toFixed(1)} mm</td></tr>)}</tbody>
+        <tbody>{durations.map(([key, values]) => <tr key={key}><td>{key}</td><td>{one.format(mean(Object.values(values)))} mm</td><td>{one.format(Math.max(...Object.values(values)))} mm</td></tr>)}</tbody>
       </table>
     </div>
     <p className="climate-note">Celda de ≈ 55 × 69 km con cota media de {Math.round(data.celda.elevacion_media_m)} m. {data.advertencias.join(' ')}</p>
