@@ -3,11 +3,13 @@
  * Todo se dibuja con los valores que devuelve /api/runoff (motor científico de Codex). El
  * hidrograma triangular usa Qp y tp del método SCS-CN; la base tb = 2,67·tp es la forma que
  * implica el factor de pico 484 (0,208 en SI) que emplea el motor, de modo que el área del
- * triángulo reproduce el volumen calculado. No se añaden ecuaciones nuevas.
+ * triángulo reproduce el volumen calculado. Cuando el servidor entrega el hidrograma de crecida
+ * (/api/hidrograma: hietograma + exceso SCS-CN + HU adimensional NRCS), se muestra ese en su lugar.
  */
 import { AlertTriangle, CloudRain, Droplets, Gauge, Waves } from 'lucide-react'
 import { AnimatedNumber } from './fields'
-import type { Method, Runoff, RunoffInput } from './types'
+import { FloodHydrograph, FloodStats } from './FloodPanel'
+import type { FloodResult, Method, Runoff, RunoffInput } from './types'
 
 const n0 = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 })
 const n1 = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 })
@@ -118,7 +120,7 @@ function Hydrograph({ input, result, method }: { input: RunoffInput; result: Run
   </figure>
 }
 
-export function HydroResponse({ input, result, method }: { input: RunoffInput; result: Runoff | null; method: Method }) {
+export function HydroResponse({ input, result, method, flood }: { input: RunoffInput; result: Runoff | null; method: Method; flood?: FloodResult | null }) {
   if (!result) return <section className="card"><div className="panel-body"><div className="skeleton" style={{ height: 220 }} /></div></section>
   const rain = input.precipitation_mm
   const rows = (['rational', 'scs_cn'] as Method[]).map((key) => {
@@ -136,8 +138,8 @@ export function HydroResponse({ input, result, method }: { input: RunoffInput; r
     </div>
     <div className="panel-body hydro-body">
       <div className="hydro-col">
-        <h3 className="subhead">Hidrograma en la salida</h3>
-        <Hydrograph input={input} result={result} method={method} />
+        <h3 className="subhead">{flood ? 'Hietograma e hidrograma de crecida en la salida' : 'Hidrograma en la salida'}</h3>
+        {flood ? <><FloodHydrograph data={flood} method={method} /><FloodStats data={flood} /></> : <Hydrograph input={input} result={result} method={method} />}
       </div>
       <div className="hydro-grid">
         <div className="hydro-col">
@@ -153,13 +155,15 @@ export function HydroResponse({ input, result, method }: { input: RunoffInput; r
             <tbody>
               <tr><th scope="row">Lámina escurrida</th>{rows.map((r) => <td key={r.key}>{n2.format(r.runoff)} mm</td>)}</tr>
               <tr><th scope="row">Coef. equivalente Q/P</th>{rows.map((r) => <td key={r.key}>{n2.format(r.c)}</td>)}</tr>
-              <tr><th scope="row">Caudal pico</th>{rows.map((r) => <td key={r.key}>{r.peak == null ? '—' : `${n2.format(r.peak)} m³/s`}</td>)}</tr>
+              <tr><th scope="row">Caudal pico (fórmula)</th>{rows.map((r) => <td key={r.key}>{r.peak == null ? '—' : `${n2.format(r.peak)} m³/s`}</td>)}</tr>
+              {flood && <tr><th scope="row">Caudal pico (hidrograma)</th><td>{n2.format(flood.rational.peak_m3_s)} m³/s</td><td>{n2.format(flood.flood.peak_m3_s)} m³/s</td></tr>}
               <tr><th scope="row">Volumen</th>{rows.map((r) => <td key={r.key}>{n0.format(r.volume)} m³</td>)}</tr>
             </tbody>
           </table>
         </div>
       </div>
     </div>
-    {warnings.length > 0 && <ul className="warnings">{warnings.map((w) => <li key={w}><AlertTriangle size={14} />{w}</li>)}</ul>}
+    {flood && <p className="hydro-note">El pico SCS-CN «fórmula» supone un único bloque de exceso de duración D (tp = D/2 + 0,6·Tc). El hidrograma convoluciona el exceso de cada intervalo Δt con el hidrograma unitario adimensional NRCS (NEH 630, cap. 16), por eso responde a cuándo cae la lluvia y suele dar un pico mayor. Ambos conservan el mismo volumen.</p>}
+    {[...warnings, ...(flood?.flood.warnings ?? [])].length > 0 && <ul className="warnings">{(flood?.flood.warnings ?? []).map((w) => <li key={w}><AlertTriangle size={14} />{w}</li>)}{warnings.map((w) => <li key={w}><AlertTriangle size={14} />{w}</li>)}</ul>}
   </section>
 }

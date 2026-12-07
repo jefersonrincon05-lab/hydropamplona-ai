@@ -73,6 +73,7 @@ SCIENTIFIC_MODULES = {
     "water_balance": "Balance hídrico",
     "science": "Precipitación (IDW) y método racional",
     "terrain": "Acondicionamiento del DEM, D8 y cuencas",
+    "hydrograph": "Tiempo de concentración, hietograma de diseño e hidrograma unitario NRCS",
 }
 
 
@@ -238,6 +239,72 @@ class ScsEventInput(BaseModel):
 def scs_event_api(request: ScsEventInput):
     event = scs_cn_event(**request.model_dump())
     return jsonable_encoder(event, custom_encoder={np.ndarray: np.ndarray.tolist})
+
+
+class IdfCurve(BaseModel):
+    """i = K·T^m / (t + c)^n en mm/h con t en minutos (coeficientes de una estación o estudio local)."""
+    model_config = ConfigDict(allow_inf_nan=False)
+    k: float = Field(gt=0, le=1_000_000)
+    m: float = Field(ge=0, le=2)
+    c: float = Field(ge=0, le=500)
+    n: float = Field(gt=0, le=3)
+    return_period_years: float = Field(gt=1, le=10_000)
+
+
+class HydrographInput(RunoffInput):
+    concentration_minutes: float = Field(ge=1, le=10_000)
+    duration_minutes: float = Field(ge=1, le=1440)
+    dt_minutes: float | None = Field(default=None, ge=0.5, le=120)
+    idf: IdfCurve | None = None
+    peak_position: float = Field(default=0.5, ge=0, le=1)
+    return_period_years: float = Field(default=10, gt=1, le=10_000)
+
+
+@app.post("/api/hidrograma")
+def hydrograph_api(request: HydrographInput):
+    """Hidrograma de crecida: hietograma de diseño, exceso SCS-CN e HU adimensional NRCS."""
+    from .hydrograph import design_hyetograph, flood_hydrograph, idf_intensity, rational_frequency_factor
+    coefficient, curve_number, remainder = surface_parameters(request)
+    tc, duration = request.concentration_minutes, request.duration_minutes
+    target = request.dt_minutes or max(0.5, 0.133 * tc)
+    steps = max(1, int(np.ceil(duration / target - 1e-9)))
+    dt = duration / steps
+    idf = request.idf.model_dump() if request.idf else None
+    storm = design_hyetograph(duration, dt, total_mm=request.precipitation_mm, idf=idf,
+                              peak_position=request.peak_position)
+    flood = flood_hydrograph(rain_mm=storm["rain_mm"], dt_min=dt, area_km2=request.area_km2,
+                             curve_number=curve_number, tc_min=tc, moisture=request.moisture,
+                             initial_abstraction_ratio=request.initial_abstraction_ratio)
+    period = request.idf.return_period_years if request.idf else request.return_period_years
+    factor = rational_frequency_factor(period)
+    design_intensity = (float(idf_intensity(tc, period, idf["k"], idf["m"], idf["c"], idf["n"])) if idf
+                        else request.intensity_mm_h)
+    adjusted = min(1.0, coefficient * factor)
+    rational = {
+        "coefficient": coefficient, "frequency_factor": factor, "adjusted_coefficient": adjusted,
+        "intensity_mm_h": design_intensity,
+        "intensity_source": "IDF evaluada en t = Tc" if idf else "intensidad ingresada",
+        "peak_m3_s": adjusted * design_intensity * request.area_km2 / 3.6,
+        "return_period_years": period,
+    }
+    return jsonable_encoder({
+        "storm": storm, "flood": flood, "rational": rational, "dt_min": dt,
+        "composition": {"effective_coefficient": coefficient, "effective_curve_number": curve_number,
+                        "remainder_pct": remainder * 100},
+    }, custom_encoder={np.ndarray: np.ndarray.tolist})
+
+
+class ConcentrationInput(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    length_km: float = Field(gt=0, le=500)
+    relief_m: float = Field(gt=0, le=6000)
+    curve_number: float | None = Field(default=None, ge=30, le=100)
+
+
+@app.post("/api/tiempo-concentracion")
+def concentration_api(request: ConcentrationInput):
+    from .hydrograph import concentration_times
+    return concentration_times(request.length_km, request.relief_m, curve_number=request.curve_number)
 
 
 Volume = Annotated[float, Field(ge=0)]

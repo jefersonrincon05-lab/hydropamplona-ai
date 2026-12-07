@@ -120,3 +120,31 @@ export interface Relief {
 }
 
 export type { GeoJsonObject }
+
+export interface IdfCurve { k: number; m: number; c: number; n: number; return_period_years: number }
+
+export interface DesignStormSettings {
+  mode: 'uniforme' | 'idf'
+  idf: IdfCurve
+  peak_position: number
+  return_period_years: number
+}
+
+export interface FloodResult {
+  dt_min: number
+  storm: { mode: string; dt_min: number; rain_mm: number[]; total_mm: number; idf?: IdfCurve & { intensity_for_duration_mm_h: number } }
+  flood: {
+    times_min: number[]; flow_m3_s: number[]; rain_mm: number[]; excess_mm: number[]; losses_mm: number[]
+    peak_m3_s: number; time_to_peak_min: number; volume_m3: number; excess_volume_m3: number; volume_error_pct: number
+    runoff_mm: number; rain_total_mm: number; recommended_dt_min: number; warnings: string[]
+    unit_hydrograph: { tp_h: number; lag_h: number; qp_m3_s_mm: number; volume_scale: number; ordinates_m3_s_mm: number[] }
+    curve_number: { input_cn: number; adjusted_cn: number; retention_mm: number; initial_abstraction_mm: number }
+  }
+  rational: { coefficient: number; frequency_factor: number; adjusted_coefficient: number; intensity_mm_h: number; intensity_source: string; peak_m3_s: number; return_period_years: number }
+}
+
+export interface ConcentrationResult {
+  length_km: number; relief_m: number; slope_m_m: number
+  methods: { id: string; name: string; tc_min: number; formula: string; range: string }[]
+  mean_min: number; median_min: number; min_min: number; max_min: number; spread_pct: number
+}

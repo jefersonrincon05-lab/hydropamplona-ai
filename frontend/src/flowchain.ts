@@ -14,6 +14,9 @@ export interface FlowChain {
   length: Float64Array
   next: Int32Array
   median: number
+  /** Tramos que drenan a través de cada tramo (incluido él): aproxima el área aportante en celdas. */
+  accumulation: Float64Array
+  maxAccumulation: number
 }
 
 /** `segments` es una lista plana [x1, y1, x2, y2, …]; `precision` redondea para unir extremos. */
@@ -31,18 +34,35 @@ export function chainSegments(segments: ArrayLike<number>, precision: number): F
   const next = new Int32Array(n)
   for (let i = 0; i < n; i++) next[i] = starts.get(key(bx[i], by[i])) ?? -1
   const sorted = Array.from(length).sort((a, b) => a - b)
-  return { ax, ay, bx, by, length, next, median: sorted[Math.floor(n / 2)] || precision }
+  // Acumulación aguas abajo en orden topológico (Kahn): cada tramo suma los que le entregan.
+  const accumulation = new Float64Array(n).fill(1)
+  const indegree = new Int32Array(n)
+  for (let i = 0; i < n; i++) if (next[i] >= 0) indegree[next[i]]++
+  const queue: number[] = []
+  for (let i = 0; i < n; i++) if (indegree[i] === 0) queue.push(i)
+  for (let head = 0; head < queue.length; head++) {
+    const i = queue[head], j = next[i]
+    if (j < 0) continue
+    accumulation[j] += accumulation[i]
+    if (--indegree[j] === 0) queue.push(j)
+  }
+  let maxAccumulation = 1
+  for (let i = 0; i < n; i++) maxAccumulation = Math.max(maxAccumulation, accumulation[i])
+  return { ax, ay, bx, by, length, next, median: sorted[Math.floor(n / 2)] || precision, accumulation, maxAccumulation }
 }
 
 export class FlowWalkers {
   readonly segment: Int32Array
   readonly progress: Float32Array
+  /** 1 cuando la partícula acaba de renacer (el visor reinicia su estela). */
+  readonly born: Uint8Array
   private age: Float32Array
 
   constructor(readonly chain: FlowChain, readonly count: number, readonly segmentsPerSecond = 4, readonly maxAge = 12) {
     this.segment = new Int32Array(count)
     this.progress = new Float32Array(count)
     this.age = new Float32Array(count)
+    this.born = new Uint8Array(count)
     for (let p = 0; p < count; p++) this.respawn(p, Math.random() * maxAge)
   }
 
@@ -50,12 +70,13 @@ export class FlowWalkers {
     this.segment[p] = Math.floor(Math.random() * this.chain.length.length)
     this.progress[p] = Math.random()
     this.age[p] = age
+    this.born[p] = 1
   }
 
   /** Avanza `dt` segundos; al llegar al final de la red o envejecer, la partícula renace. */
-  step(dt: number) {
+  step(dt: number, speed = 1) {
     const { length, next, median } = this.chain
-    const advance = this.segmentsPerSecond * median * Math.min(dt, 0.1)
+    const advance = this.segmentsPerSecond * speed * median * Math.min(dt, 0.1)
     for (let p = 0; p < this.count; p++) {
       this.age[p] += dt
       let s = this.segment[p]
@@ -70,6 +91,12 @@ export class FlowWalkers {
       this.segment[p] = s
       this.progress[p] = t
     }
+  }
+
+  /** Acumulación normalizada (0–1, escala logarítmica) del tramo donde está la partícula. */
+  strength(p: number) {
+    const c = this.chain
+    return Math.log(c.accumulation[this.segment[p]]) / Math.log(c.maxAccumulation + 1)
   }
 
   position(p: number): [number, number] {

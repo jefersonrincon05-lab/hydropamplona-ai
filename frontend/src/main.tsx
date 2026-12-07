@@ -1,8 +1,8 @@
 import { lazy, StrictMode, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowDownToLine, BarChart3, BookOpen, BrainCircuit, Building2, ChevronDown, ChevronRight, CloudRain, Droplets, FlaskConical,
-  LayoutDashboard, Map as MapIcon, MapPin, Menu, Moon, MountainSnow, SlidersHorizontal, Sun, Waves, X,
+  ArrowDownToLine, BarChart3, BookOpen, BrainCircuit, Building2, ChevronDown, CloudRain, Droplets, FlaskConical,
+  LayoutDashboard, Map as MapIcon, Menu, Moon, MountainSnow, SlidersHorizontal, Sun, X,
 } from 'lucide-react'
 import MapPanel from './MapPanel'
 import { OutletPanel, ScenarioMapPanel, type Catchment, type Coordinate, type ScenarioMap } from './SpatialAnalysis'
@@ -11,12 +11,18 @@ import {
   Comparison, Learning, Methodology, normalizeBasin, Notice, Precipitation, Reports, scenarioInput, scenarios, Terrain,
 } from './panels'
 import type { ScenarioResult } from './panels'
-import type { Basin, Geography, Method, RainData, RainResult, Relief, Runoff, RunoffInput, TerrainResult, TerrainSource } from './types'
+import type { Basin, DesignStormSettings, FloodResult, Geography, Method, RainData, RainResult, Relief, Runoff, RunoffInput, TerrainResult, TerrainSource } from './types'
 import { useVersion, VersionBadge } from './version'
 import ClimateContext from './ClimateContext'
 import { Simulation } from './InputPanel'
 import ContextPage from './ContextPage'
 import { HydroResponse, KpiStrip } from './HydroResults'
+import '@fontsource-variable/fraunces/index.css'
+import '@fontsource/ibm-plex-sans/latin-400.css'
+import '@fontsource/ibm-plex-sans/latin-500.css'
+import '@fontsource/ibm-plex-sans/latin-600.css'
+import '@fontsource/ibm-plex-mono/latin-400.css'
+import '@fontsource/ibm-plex-mono/latin-500.css'
 import './styles.css'
 
 const CityView = lazy(() => import('./CityView'))
@@ -25,6 +31,17 @@ const defaultInput: RunoffInput = {
   intensity_mm_h: 45, duration_minutes: 60, precipitation_mm: 45, area_km2: 0.6,
   runoff_coefficient: 0.45, curve_number: 75, moisture: 'normal', concentration_minutes: 30, impervious_pct: 20, vegetation_pct: 30,
   initial_abstraction_ratio: 0.2,
+}
+
+// Coeficientes IDF de ejemplo (no corresponden a una estación): el usuario debe reemplazarlos.
+const defaultDesign: DesignStormSettings = {
+  mode: 'uniforme', peak_position: 0.5, return_period_years: 10,
+  idf: { k: 1200, m: 0.18, c: 12, n: 0.78, return_period_years: 10 },
+}
+
+export function idfIntensity(design: DesignStormSettings, minutes: number) {
+  const { k, m, c, n, return_period_years: t } = design.idf
+  return k * t ** m / (minutes + c) ** n
 }
 
 const nav = [
@@ -77,6 +94,8 @@ function App() {
   const [result, setResult] = useState<Runoff | null>(null)
   const [runoffError, setRunoffError] = useState('')
   const [runoffBusy, setRunoffBusy] = useState(false)
+  const [design, setDesign] = useState<DesignStormSettings>(defaultDesign)
+  const [flood, setFlood] = useState<FloodResult | null>(null)
   const [scenarioResults, setScenarioResults] = useState<ScenarioResult[]>([])
   const [boundary, setBoundary] = useState<Geography | null>(null)
   const [urban, setUrban] = useState<Geography | null>(null)
@@ -164,6 +183,28 @@ function App() {
     }, 160)
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [input])
+
+  // Con IDF, la lámina de la tormenta sale de i(D)·D y el racional usa la intensidad para t = Tc.
+  useEffect(() => {
+    if (design.mode !== 'idf') return
+    const depth = Number((idfIntensity(design, input.duration_minutes) * input.duration_minutes / 60).toFixed(2))
+    const intensity = Number(idfIntensity(design, input.concentration_minutes).toFixed(2))
+    if (depth !== input.precipitation_mm || intensity !== input.intensity_mm_h) {
+      setInput((current) => ({ ...current, precipitation_mm: depth, intensity_mm_h: intensity }))
+    }
+  }, [design, input.duration_minutes, input.concentration_minutes, input.precipitation_mm, input.intensity_mm_h])
+
+  useEffect(() => {
+    if (input.concentration_minutes < 1 || input.duration_minutes < 1) { setFlood(null); return }
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      api<FloodResult>('/api/hidrograma', {
+        ...input, peak_position: design.peak_position, return_period_years: design.return_period_years,
+        idf: design.mode === 'idf' ? design.idf : null,
+      }, controller.signal).then(setFlood).catch(() => { if (!controller.signal.aborted) setFlood(null) })
+    }, 220)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [input, design])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -290,7 +331,7 @@ function App() {
   const settings = <Simulation input={input} onInput={(next) => {
     if (next.precipitation_mm !== input.precipitation_mm) setHasMeasuredRain(false)
     setInput(next)
-  }} method={method} setMethod={setMethod} onReset={reset} result={result} />
+  }} method={method} setMethod={setMethod} onReset={() => { reset(); setDesign(defaultDesign) }} result={result} design={design} setDesign={setDesign} />
   const map = <MapPanel
     boundary={boundary} urban={urban} basin={basin} thiessen={rain?.thiessen} isohyets={rain?.isohyets}
     flow={terrain?.flow_paths} stations={rainData?.stations ?? []} relief={relief} synthetic={synthetic} dark={dark}
@@ -302,34 +343,40 @@ function App() {
     rainEvent={input}
   />
   const kpiGrid = <KpiStrip input={input} result={result} method={method} busy={runoffBusy} />
-  const response = <HydroResponse input={input} result={result} method={method} />
+  const response = <HydroResponse input={input} result={result} method={method} flood={flood} />
   const selectedGeography: Geography | undefined = overlay === 'isohyets' && rain ? rain.isohyets : rain?.thiessen ?? asCollection(basin) ?? boundary ?? undefined
 
-  return <div className="shell">
-    {drawer && <button type="button" className="drawer-scrim" onClick={() => setDrawer(false)} aria-label="Cerrar navegación" />}
-    <aside className={`sidebar ${drawer ? 'sidebar-open' : ''}`}>
-      <a href="#panel" className="brand" onClick={() => go('panel')} aria-label="HydroPamplona AI, panel de simulación">
-        <span className="brand-mark"><Waves size={26} strokeWidth={2.25} /></span>
-        <span><b>HydroPamplona <em>AI</em></b><small>Laboratorio de hidrología</small></span>
-      </a>
-      <button className="mobile-close icon-button" type="button" onClick={() => setDrawer(false)} aria-label="Cerrar menú"><X size={19} /></button>
-      <nav aria-label="Módulos de la plataforma">
-        <div className="nav-label">ANÁLISIS</div>
-        {nav.slice(0, 7).map((item) => <a href={`#${item.id}`} onClick={() => go(item.id)} key={item.id} className={page === item.id ? 'nav-active' : ''} aria-current={page === item.id ? 'page' : undefined}><item.icon size={19} />{item.name}</a>)}
-        <div className="nav-label nav-label-secondary">RECURSOS</div>
-        {nav.slice(7).map((item) => <a href={`#${item.id}`} onClick={() => go(item.id)} key={item.id} className={page === item.id ? 'nav-active' : ''} aria-current={page === item.id ? 'page' : undefined}><item.icon size={19} />{item.name}</a>)}
+  const groups = [nav.slice(0, 7), nav.slice(7)]
+  return <div className={`shell${page === 'ciudad' ? ' shell-city' : ''}`}>
+    <header className="masthead">
+      <div className="masthead-row">
+        <a href="#contexto" className="wordmark" onClick={() => go('contexto')} aria-label="HydroPamplona, inicio">
+          <svg viewBox="0 0 40 40" aria-hidden="true" className="wordmark-glyph">
+            <path d="M4 30c6-2 9-9 16-9s10 7 16 9" /><path d="M8 24c4-2 7-8 12-8s8 6 12 8" /><path d="M12 18c3-2 5-6 8-6s5 4 8 6" />
+            <path className="wordmark-river" d="M4 35c7-2 11 1 16-1s9-3 16-1" />
+          </svg>
+          <span><b>HydroPamplona</b><small>Laboratorio de hidrología urbana · Río Pamplonita</small></span>
+        </a>
+        <div className="masthead-meta">
+          <span className="coords" title="Salida de referencia de la cuenca urbana usada por la plataforma">7,373° N · 72,648° O · Pamplonita</span>
+          <VersionBadge version={version} />
+          <button className="icon-button theme-toggle" type="button" title={dark ? 'Modo claro' : 'Modo oscuro'} aria-label={dark ? 'Activar modo claro' : 'Activar modo oscuro'} onClick={() => setDark(!dark)}>{dark ? <Sun size={17} /> : <Moon size={16} />}</button>
+          <button className="icon-button mobile-menu" type="button" aria-label={drawer ? 'Cerrar menú' : 'Abrir menú'} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>{drawer ? <X size={19} /> : <Menu size={19} />}</button>
+        </div>
+      </div>
+      <nav className={`tabs${drawer ? ' tabs-open' : ''}`} aria-label="Módulos de la plataforma">
+        {groups.map((group, g) => <div className={`tab-group${g ? ' tab-group-secondary' : ''}`} key={g}>
+          {group.map((item) => {
+            const index = nav.findIndex((entry) => entry.id === item.id) + 1
+            return <a href={`#${item.id}`} onClick={() => { go(item.id); setDrawer(false) }} key={item.id}
+              className={page === item.id ? 'tab-active' : ''} aria-current={page === item.id ? 'page' : undefined}>
+              <span className="tab-n">{String(index).padStart(2, '0')}</span>{item.name}
+            </a>
+          })}
+        </div>)}
       </nav>
-      <div className="sidebar-foot"><span className="sidebar-pin"><MapPin size={16} /></span><div><b>Pamplona, Colombia</b><small>Norte de Santander</small></div></div>
-    </aside>
+    </header>
     <div className="workspace">
-      <header className="topbar">
-        <div className="topbar-path"><button className="icon-button mobile-menu" type="button" aria-label="Abrir menú" onClick={() => setDrawer(true)}><Menu size={22} /></button>
-          <span>Laboratorio</span><ChevronRight size={14} /><strong>{current.name}</strong>
-        </div>
-        <div className="header-actions"><VersionBadge version={version} /><span className="municipality"><MapPin size={15} /> Pamplona, Colombia</span>
-          <button className="icon-button theme-toggle" type="button" title={dark ? 'Modo claro' : 'Modo oscuro'} aria-label={dark ? 'Activar modo claro' : 'Activar modo oscuro'} onClick={() => setDark(!dark)}>{dark ? <Sun size={19} /> : <Moon size={18} />}</button>
-        </div>
-      </header>
       {page === 'ciudad' && <main className="city-main" id="contenido">
         <Suspense fallback={<div className="city-loading" role="status"><span className="city-spinner" /><b>Cargando el visor 3D</b></div>}>
           <CityView version={version} basin={basin} onCatchment={(output) => {
@@ -346,7 +393,7 @@ function App() {
       </main>}
       {page !== 'ciudad' && <main className="main-content" id="contenido">
         <div className="page-heading">
-          <div><h1>{current.name}</h1><p>{descriptions[page]}</p></div>
+          <div><span className="page-kicker">§ {String(nav.findIndex((item) => item.id === page) + 1).padStart(2, '0')} · {page === 'contexto' || page === 'metodologia' || page === 'modelos' || page === 'resultados' ? 'Documento' : 'Módulo de cálculo'}</span><h1>{current.name}</h1><p>{descriptions[page]}</p></div>
           {(page === 'panel' || page === 'escorrentia' || page === 'escenarios') && <div className="scenario-picker">
             <FlaskConical size={16} /><select aria-label="Escenario de simulación" value={scenario} onChange={(event) => {
               const next = scenarios.find((item) => item.id === event.target.value)
