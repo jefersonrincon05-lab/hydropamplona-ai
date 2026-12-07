@@ -110,7 +110,7 @@ def _read_rows(rows) -> dict:
     }
 
 
-def _hydrology_sheets(book, inputs: dict, result: dict, method: str):
+def _hydrology_sheets(book, inputs: dict, result: dict, method: str, flood: dict | None = None):
     """Hojas «Parámetros» y «Resultados» con las entradas y la comparación de métodos."""
     sheet = book.create_sheet("Parámetros", 0)
     sheet.append(["Parámetro", "Símbolo", "Valor", "Unidad"])
@@ -142,7 +142,20 @@ def _hydrology_sheets(book, inputs: dict, result: dict, method: str):
                     scs["runoff_mm"] / rain if rain else 0])
     results.append(["Tiempo al pico tp (NRCS)", "h", None, scs.get("unit_hydrograph_peak_time_h")])
     results.append(["Residuo del balance", "m³", rational["water_balance"]["residual_m3"], scs["water_balance"]["residual_m3"]])
-    for ws in (sheet, results):
+    sheets = [sheet, results]
+    if flood:
+        series = book.create_sheet("Hidrograma", 2)
+        series.append(["t (min)", "Lluvia del intervalo (mm)", "Exceso SCS-CN (mm)", "Q (m³/s)"])
+        f = flood["flood"]
+        for index, (t, q) in enumerate(zip(f["times_min"], f["flow_m3_s"])):
+            interval = index - 1
+            series.append([t, f["rain_mm"][interval] if 0 <= interval < len(f["rain_mm"]) else None,
+                           f["excess_mm"][interval] if 0 <= interval < len(f["excess_mm"]) else None, q])
+        results.append(["Caudal pico por convolución (HU NRCS)", "m³/s", None, f["peak_m3_s"]])
+        results.append(["Tiempo al pico del hidrograma", "min", None, f["time_to_peak_min"]])
+        results.append(["Pico racional con Cf", "m³/s", flood["rational"]["peak_m3_s"], None])
+        sheets.append(series)
+    for ws in sheets:
         ws.freeze_panes = "A2"
         ws.column_dimensions["A"].width = 38
         for column in "BCD":

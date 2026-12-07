@@ -1008,3 +1008,17 @@ svg text.tick, .hg-label, .axis-title { font-family: var(--mono); }
 .terrain-hud { position: absolute; left: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
 .terrain-hud span { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; background: rgba(251, 251, 248, .86); border: 1px solid var(--rule); border-radius: 2px; font: 500 10.5px var(--mono); color: var(--ink); }
 .hud-flow { width: 18px; height: 3px; background: linear-gradient(90deg, #5fb8d6, #0b4f74); }
+.map-rain-particles { position: absolute; inset: 0; z-index: 460; pointer-events: none; }
+.live-hg-wrap { display: grid; gap: 4px; }
+.live-hg-wrap small { font: 400 10.5px var(--mono); color: var(--muted); }
+.live-hg { width: 100%; height: 74px; display: block; border: 1px solid var(--rule); background: var(--card); }
+.live-hg-rain { fill: #a9dcec; opacity: .25; }
+.live-hg-area { fill: #2b98bd; opacity: .18; }
+.live-hg-line { fill: none; stroke: #1f7fa2; stroke-width: 1.6; }
+.live-hg-now { stroke: var(--ink); stroke-dasharray: 2 2; opacity: .6; }
+.map-rain-scale i { background: linear-gradient(90deg, rgb(178,226,240), rgb(110,192,222), rgb(43,152,189), rgb(16,104,150), rgb(6,55,92)) !important; }
+.live-hg path, .live-hg line { vector-effect: non-scaling-stroke; }
+.map-rain-stats > span { border-radius: 2px !important; background: var(--quiet) !important; border: 1px solid var(--rule); }
+.map-rain-stats b { font-family: var(--serif); font-weight: 520; font-size: 20px; }
+.map-rain input[type=range] { accent-color: var(--ink); }
+p.nf-warn, p.nf-error { margin: 0; font-size: 11.5px; line-height: 1.45; }

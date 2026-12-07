@@ -379,6 +379,8 @@ class ExportInput(BaseModel):
     hydrology: RunoffInput | None = None
     method: Literal["rational", "scs_cn"] = "rational"
     dataset: str | None = Field(default=None, max_length=120)
+    # Tormenta de diseño del panel (modo, IDF, posición del pico, período de retorno) para el hidrograma.
+    design: dict | None = None
 
 
 @app.post("/api/export/{file_format}")
@@ -397,13 +399,23 @@ def export_api(file_format: Literal["csv", "xlsx", "pdf", "geojson", "gpkg"], re
     if request.hydrology is not None and file_format in ("pdf", "xlsx"):
         inputs = request.hydrology.model_dump()
         result = runoff_api(request.hydrology)
+        flood = None
+        if (inputs.get("concentration_minutes") or 0) >= 1 and (inputs.get("duration_minutes") or 0) >= 1:
+            design = request.design or {}
+            try:
+                flood = hydrograph_api(HydrographInput(
+                    **inputs, idf=design.get("idf") if design.get("mode") == "idf" else None,
+                    peak_position=design.get("peak_position", 0.5), return_period_years=design.get("return_period_years", 10),
+                ))
+            except ValueError:
+                flood = None  # tormenta de diseño inválida: el informe sale sin el hidrograma
         if file_format == "pdf":
             from .report import technical_report
             content = technical_report(title=request.title, inputs=inputs, result=result, method=request.method,
-                                       rows=request.rows, dataset=request.dataset, build=build_info())
+                                       rows=request.rows, dataset=request.dataset, build=build_info(), flood=flood)
             return attachment(content, "application/pdf", "pdf")
         content, media_type = table_file("xlsx", request.title, request.rows,
-                                         hydrology=(inputs, result, request.method))
+                                         hydrology=(inputs, result, request.method, flood))
         return attachment(content, media_type, "xlsx")
     if not request.rows:
         raise ValueError("Se requiere al menos una fila de resultados.")

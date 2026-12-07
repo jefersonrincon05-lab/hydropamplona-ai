@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { api, download, format, saveLocal } from './api'
 import { NumericField } from './fields'
-import type { Basin, Geography, Method, RainData, RainResult, Runoff, RunoffInput, TerrainResult, TerrainSource } from './types'
+import type { Basin, DesignStormSettings, Geography, Method, RainData, RainResult, Runoff, RunoffInput, TerrainResult, TerrainSource } from './types'
 
 export function FileInput({ accept, label, disabled, onFile }: {
   accept: string; label: string; disabled?: boolean; onFile: (file: File) => void
@@ -326,7 +326,7 @@ export function Learning() {
   </section>
 }
 
-export function Reports({ rows, geography, method, runoff, rain, input }: { rows: ScenarioResult[]; geography?: Geography; method: Method; runoff: Runoff | null; rain: RainResult | null; input: RunoffInput }) {
+export function Reports({ rows, geography, method, runoff, rain, input, design }: { rows: ScenarioResult[]; geography?: Geography; method: Method; runoff: Runoff | null; rain: RainResult | null; input: RunoffInput; design?: DesignStormSettings }) {
   const [dataset, setDataset] = useState('escenarios')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState('')
@@ -340,7 +340,7 @@ export function Reports({ rows, geography, method, runoff, rain, input }: { rows
     try { await download(`/api/export/${format}`, `hydropamplona.${format}`, {
       title: `HydroPamplona AI · ${datasetName}`,
       rows: reportRows, geography,
-      hydrology: input, method, dataset: datasetName,
+      hydrology: input, method, dataset: datasetName, design,
     }) }
     catch (error) { setError((error as Error).message) }
     finally { setLoading('') }
@@ -357,8 +357,8 @@ export function Reports({ rows, geography, method, runoff, rain, input }: { rows
       </label>
       <div className="report-options">
         {[
-          ['pdf', 'Informe técnico (PDF)', 'Memoria de cálculo: entradas, ecuaciones, resultados, hidrograma, validez y anexo'],
-          ['xlsx', 'Excel', 'Hojas de parámetros, resultados por método y tabla seleccionada'],
+          ['pdf', 'Informe técnico (PDF)', 'Memoria de cálculo: entradas, ecuaciones, hidrograma de crecida, validez y anexo'],
+          ['xlsx', 'Excel', 'Parámetros, resultados por método, serie del hidrograma y tabla seleccionada'],
           ['csv', 'CSV', 'Tabla de resultados con formato abierto'],
           ['geojson', 'GeoJSON', 'Capas activas de precipitación o cuenca'],
           ['gpkg', 'GeoPackage', 'Capas activas para QGIS'],
