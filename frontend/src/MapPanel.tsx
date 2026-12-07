@@ -235,20 +235,20 @@ export default function MapPanel(props: Props) {
     }).addTo(layers)
     if (basin) L.geoJSON(basin, {
       style: streams
-        ? { color: '#0b3954', weight: 2.4, fillColor: '#2b8cbe', fillOpacity: 0.07, interactive: false }
+        ? { color: dark ? '#e3f6fb' : '#0b3954', weight: 2.4, fillColor: dark ? '#4cb3dc' : '#2b8cbe', fillOpacity: dark ? 0.10 : 0.07, interactive: false }
         : { color: '#855bcc', weight: 2, fillOpacity: 0.04, interactive: false },
     }).addTo(layers)
     if (streams && options.streams) {
       L.geoJSON(streams, {
         style: (feature) => {
           const order = Number(feature?.properties?.orden) || 1
-          return { color: '#ffffff', weight: orderWeight(order) + 2, opacity: 0.55, lineCap: 'round', lineJoin: 'round', interactive: false }
+          return { color: dark ? '#06121a' : '#ffffff', weight: orderWeight(order) + 2, opacity: 0.55, lineCap: 'round', lineJoin: 'round', interactive: false }
         },
       }).addTo(layers)
       L.geoJSON(streams, {
         style: (feature) => {
           const order = Number(feature?.properties?.orden) || 1
-          return { color: orderColor(order), weight: orderWeight(order), opacity: 0.95, lineCap: 'round', lineJoin: 'round' }
+          return { color: orderColor(order, dark), weight: orderWeight(order), opacity: 0.95, lineCap: 'round', lineJoin: 'round' }
         },
         onEachFeature: (feature, layer) => {
           const label = document.createElement('span')
@@ -258,7 +258,7 @@ export default function MapPanel(props: Props) {
         },
       }).addTo(layers)
       if (mainChannel) L.geoJSON(mainChannel, {
-        style: { color: '#c2583a', weight: 2, dashArray: '6 5', opacity: 0.95, interactive: false },
+        style: { color: dark ? '#ef8a62' : '#c2583a', weight: 2, dashArray: '6 5', opacity: 0.95, interactive: false },
       }).addTo(layers)
     }
     if (outlet) L.circleMarker([outlet.latitude, outlet.longitude], {
@@ -423,7 +423,7 @@ export default function MapPanel(props: Props) {
       {mode === '3d' && <div className="terrain-3d">
         {terrainScene || localSurface
           ? <Suspense fallback={<p className="muted">Cargando el visor 3D…</p>}>
-            <TerrainView
+            <TerrainView key={dark ? "oscuro" : "claro"}
               scene={(terrainScene ?? localSurface)!}
               overlays={{ flow, streams: scene3d.streams, basin, buildings: scene3d.buildings, outlet }}
               rainIntensity={rainEvent ? rainEvent.precipitation_mm / Math.max(rainEvent.duration_minutes, 1) * 60 : undefined}
@@ -455,11 +455,11 @@ export default function MapPanel(props: Props) {
             }} /> {label}
           </label>)}
         </div>}
-        {(legend.length > 0 || runoffDifference || basin) && <div className="map-legend"><strong>Leyenda</strong>{legend.map(([key, label]) => <span key={key}><i className={`legend-${key}`} />{label}</span>)}{basin && <span><i className="legend-basin" style={streams ? { background: "#0b3954" } : undefined} />{basinLabel}</span>}
+        {(legend.length > 0 || runoffDifference || basin) && <div className="map-legend"><strong>Leyenda</strong>{legend.map(([key, label]) => <span key={key}><i className={`legend-${key}`} />{label}</span>)}{basin && <span><i className="legend-basin" style={streams ? { background: dark ? '#e3f6fb' : '#0b3954' } : undefined} />{basinLabel}</span>}
           {outlet && <span><i style={{ background: '#694db1' }} />Punto de salida</span>}
           {streams && options.streams && maxOrder > 0 && <>
             <strong>Cauces · orden de Strahler</strong>
-            {Array.from({ length: maxOrder }, (_, i) => i + 1).map((order) => <span key={order}><i className="legend-line" style={{ background: orderColor(order), height: Math.min(7, orderWeight(order)) }} />Orden {order}</span>)}
+            {Array.from({ length: maxOrder }, (_, i) => i + 1).map((order) => <span key={order}><i className="legend-line" style={{ background: orderColor(order, dark), height: Math.min(7, orderWeight(order)) }} />Orden {order}</span>)}
             {mainChannel && <span><i className="legend-line legend-dash" />Cauce principal</span>}
           </>}
           {runoffDifference && <>
