@@ -34,6 +34,8 @@ python -m pytest -q
 npm run build --prefix frontend
 ```
 
+- [Contexto hidrológico y geológico de Pamplona (introducción)](docs/contexto-pamplona.md)
+- [Interfaz: ingreso de datos y salidas](docs/interfaz-entradas-salidas.md)
 - [Arquitectura](docs/arquitectura.md)
 - [Métodos y referencias](docs/metodologia.md)
 - [Fuentes y atribuciones](docs/fuentes.md)

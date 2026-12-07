@@ -2,7 +2,7 @@ import { lazy, StrictMode, Suspense, useCallback, useEffect, useRef, useState } 
 import { createRoot } from 'react-dom/client'
 import {
   ArrowDownToLine, BarChart3, BookOpen, BrainCircuit, Building2, ChevronDown, ChevronRight, CloudRain, Droplets, FlaskConical,
-  LayoutDashboard, Map as MapIcon, MapPin, Menu, Moon, SlidersHorizontal, Sun, Waves, X,
+  LayoutDashboard, Map as MapIcon, MapPin, Menu, Moon, MountainSnow, SlidersHorizontal, Sun, Waves, X,
 } from 'lucide-react'
 import MapPanel from './MapPanel'
 import { OutletPanel, ScenarioMapPanel, type Catchment, type Coordinate, type ScenarioMap } from './SpatialAnalysis'
@@ -15,6 +15,7 @@ import type { Basin, Geography, Method, RainData, RainResult, Relief, Runoff, Ru
 import { useVersion, VersionBadge } from './version'
 import ClimateContext from './ClimateContext'
 import { Simulation } from './InputPanel'
+import ContextPage from './ContextPage'
 import { HydroResponse, KpiStrip } from './HydroResults'
 import './styles.css'
 
@@ -27,6 +28,7 @@ const defaultInput: RunoffInput = {
 }
 
 const nav = [
+  { id: 'contexto', name: 'Contexto de Pamplona', icon: MountainSnow },
   { id: 'panel', name: 'Panel de simulación', icon: LayoutDashboard },
   { id: 'ciudad', name: 'Ciudad 3D', icon: Building2 },
   { id: 'territorio', name: 'Territorio', icon: MapIcon },
@@ -40,6 +42,7 @@ const nav = [
 type Page = typeof nav[number]['id']
 
 const descriptions: Record<Page, string> = {
+  contexto: 'Por qué se modela Pamplona: hidrología, geología y particularidades de una ciudad en la cabecera de una cuenca andina.',
   panel: 'Explora la precipitación y la respuesta hidrológica del territorio.',
   ciudad: 'Modelo tridimensional de la cabecera con terreno, edificaciones, cauces y vegetación.',
   territorio: 'Consulta las capas geográficas y analiza las rutas de flujo del terreno.',
@@ -53,7 +56,7 @@ const descriptions: Record<Page, string> = {
 
 function pageFromHash(): Page {
   const id = location.hash.slice(1)
-  return nav.find((item) => item.id === id)?.id ?? 'panel'
+  return nav.find((item) => item.id === id)?.id ?? 'contexto'
 }
 
 function asCollection(geometry: Basin | null): Geography | undefined {
@@ -312,9 +315,9 @@ function App() {
       <button className="mobile-close icon-button" type="button" onClick={() => setDrawer(false)} aria-label="Cerrar menú"><X size={19} /></button>
       <nav aria-label="Módulos de la plataforma">
         <div className="nav-label">ANÁLISIS</div>
-        {nav.slice(0, 6).map((item) => <a href={`#${item.id}`} onClick={() => go(item.id)} key={item.id} className={page === item.id ? 'nav-active' : ''} aria-current={page === item.id ? 'page' : undefined}><item.icon size={19} />{item.name}</a>)}
+        {nav.slice(0, 7).map((item) => <a href={`#${item.id}`} onClick={() => go(item.id)} key={item.id} className={page === item.id ? 'nav-active' : ''} aria-current={page === item.id ? 'page' : undefined}><item.icon size={19} />{item.name}</a>)}
         <div className="nav-label nav-label-secondary">RECURSOS</div>
-        {nav.slice(6).map((item) => <a href={`#${item.id}`} onClick={() => go(item.id)} key={item.id} className={page === item.id ? 'nav-active' : ''} aria-current={page === item.id ? 'page' : undefined}><item.icon size={19} />{item.name}</a>)}
+        {nav.slice(7).map((item) => <a href={`#${item.id}`} onClick={() => go(item.id)} key={item.id} className={page === item.id ? 'nav-active' : ''} aria-current={page === item.id ? 'page' : undefined}><item.icon size={19} />{item.name}</a>)}
       </nav>
       <div className="sidebar-foot"><span className="sidebar-pin"><MapPin size={16} /></span><div><b>Pamplona, Colombia</b><small>Norte de Santander</small></div></div>
     </aside>
@@ -396,6 +399,7 @@ function App() {
           <ScenarioMapPanel basin={basin} baseline={input} method={method} rainfallZones={rain?.thiessen} synthetic={synthetic} onResult={setRunoffMap} />
           {map}
         </div>}
+        {page === 'contexto' && <ContextPage onStart={go} />}
         {page === 'modelos' && <Learning />}
         {page === 'resultados' && <Reports rows={scenarioResults} geography={selectedGeography} method={method} runoff={result} rain={rain} />}
         {page === 'metodologia' && <Methodology result={result} />}
