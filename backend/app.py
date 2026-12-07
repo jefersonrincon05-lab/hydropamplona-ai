@@ -308,6 +308,10 @@ class ExportInput(BaseModel):
     title: str = Field(default="Resultados de simulación", max_length=250)
     rows: list[dict[str, str | int | float | bool | None]] = Field(default_factory=list, max_length=5000)
     geography: dict | None = None
+    # Datos del escenario activo: el servidor recalcula los resultados para el informe técnico.
+    hydrology: RunoffInput | None = None
+    method: Literal["rational", "scs_cn"] = "rational"
+    dataset: str | None = Field(default=None, max_length=120)
 
 
 @app.post("/api/export/{file_format}")
@@ -321,10 +325,21 @@ def export_api(file_format: Literal["csv", "xlsx", "pdf", "geojson", "gpkg"], re
                               "application/geo+json", "geojson")
         from .terrain import export_geopackage
         return attachment(export_geopackage(collection), "application/geopackage+sqlite3", "gpkg")
-    if not request.rows:
-        raise ValueError("Se requiere al menos una fila de resultados.")
     if file_format == "pdf" and len(request.rows) > 500:
         raise ValueError("El informe PDF admite hasta 500 filas. Usa CSV o XLSX para reunir más filas.")
+    if request.hydrology is not None and file_format in ("pdf", "xlsx"):
+        inputs = request.hydrology.model_dump()
+        result = runoff_api(request.hydrology)
+        if file_format == "pdf":
+            from .report import technical_report
+            content = technical_report(title=request.title, inputs=inputs, result=result, method=request.method,
+                                       rows=request.rows, dataset=request.dataset, build=build_info())
+            return attachment(content, "application/pdf", "pdf")
+        content, media_type = table_file("xlsx", request.title, request.rows,
+                                         hydrology=(inputs, result, request.method))
+        return attachment(content, media_type, "xlsx")
+    if not request.rows:
+        raise ValueError("Se requiere al menos una fila de resultados.")
     content, media_type = table_file(file_format, request.title, request.rows)
     return attachment(content, media_type, file_format)
 

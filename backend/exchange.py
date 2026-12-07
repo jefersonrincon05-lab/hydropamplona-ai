@@ -110,7 +110,46 @@ def _read_rows(rows) -> dict:
     }
 
 
-def table_file(file_format: str, title: str, rows: list[dict]) -> tuple[bytes, str]:
+def _hydrology_sheets(book, inputs: dict, result: dict, method: str):
+    """Hojas «Parámetros» y «Resultados» con las entradas y la comparación de métodos."""
+    sheet = book.create_sheet("Parámetros", 0)
+    sheet.append(["Parámetro", "Símbolo", "Valor", "Unidad"])
+    for row in (
+        ("Área de drenaje", "A", inputs["area_km2"], "km²"),
+        ("Precipitación acumulada", "P", inputs["precipitation_mm"], "mm"),
+        ("Intensidad de diseño", "i", inputs["intensity_mm_h"], "mm/h"),
+        ("Duración de la lluvia", "D", inputs.get("duration_minutes"), "min"),
+        ("Tiempo de concentración", "Tc", inputs.get("concentration_minutes"), "min"),
+        ("Coeficiente de escorrentía (resto)", "C", inputs["runoff_coefficient"], "-"),
+        ("Número de curva (resto)", "CN", inputs["curve_number"], "-"),
+        ("Superficie impermeable", "-", inputs.get("impervious_pct", 0), "%"),
+        ("Cobertura vegetal", "-", inputs.get("vegetation_pct", 0), "%"),
+        ("Humedad antecedente", "AMC", inputs.get("moisture", "normal"), "-"),
+        ("Relación de abstracción inicial", "Ia/S", inputs.get("initial_abstraction_ratio"), "-"),
+        ("C equivalente", "C_eq", (result.get("composition") or {}).get("effective_coefficient"), "-"),
+        ("CN equivalente", "CN_eq", (result.get("composition") or {}).get("effective_curve_number"), "-"),
+        ("Método activo", "-", "Racional" if method == "rational" else "SCS-CN", "-"),
+    ):
+        sheet.append(list(row))
+    results = book.create_sheet("Resultados", 1)
+    results.append(["Magnitud", "Unidad", "Racional", "SCS-CN"])
+    rational, scs = result["rational"], result["scs_cn"]
+    rain = inputs["precipitation_mm"]
+    for label, unit, key in (("Lámina escurrida", "mm", "runoff_mm"), ("Pérdidas", "mm", "losses_mm"),
+                             ("Caudal pico", "m³/s", "peak_m3_s"), ("Volumen de escorrentía", "m³", "volume_m3")):
+        results.append([label, unit, rational.get(key), scs.get(key)])
+    results.append(["Coeficiente equivalente Q/P", "-", rational["runoff_mm"] / rain if rain else 0,
+                    scs["runoff_mm"] / rain if rain else 0])
+    results.append(["Tiempo al pico tp (NRCS)", "h", None, scs.get("unit_hydrograph_peak_time_h")])
+    results.append(["Residuo del balance", "m³", rational["water_balance"]["residual_m3"], scs["water_balance"]["residual_m3"]])
+    for ws in (sheet, results):
+        ws.freeze_panes = "A2"
+        ws.column_dimensions["A"].width = 38
+        for column in "BCD":
+            ws.column_dimensions[column].width = 16
+
+
+def table_file(file_format: str, title: str, rows: list[dict], hydrology: tuple | None = None) -> tuple[bytes, str]:
     """Return a CSV, Excel or paginated PDF technical table."""
     columns = list(dict.fromkeys(field for row in rows for field in row))
     if len(columns) > 40:
@@ -131,11 +170,15 @@ def table_file(file_format: str, title: str, rows: list[dict]) -> tuple[bytes, s
     if file_format == "xlsx":
         book = Workbook()
         sheet = book.active
-        sheet.title = "Resultados"
+        sheet.title = "Tabla" if hydrology is not None else "Resultados"
         sheet.append([safe_cell(column) for column in columns])
         for row in rows:
             sheet.append([safe_cell(row.get(column, "")) for column in columns])
         sheet.freeze_panes = "A2"
+        if hydrology is not None:
+            _hydrology_sheets(book, *hydrology)
+            if not rows:
+                book.remove(sheet)
         book.save(output)
         return output.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 

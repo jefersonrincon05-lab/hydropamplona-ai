@@ -401,7 +401,7 @@ function App() {
         </div>}
         {page === 'contexto' && <ContextPage onStart={go} />}
         {page === 'modelos' && <Learning />}
-        {page === 'resultados' && <Reports rows={scenarioResults} geography={selectedGeography} method={method} runoff={result} rain={rain} />}
+        {page === 'resultados' && <Reports rows={scenarioResults} geography={selectedGeography} method={method} runoff={result} rain={rain} input={input} />}
         {page === 'metodologia' && <Methodology result={result} />}
         <footer className="workspace-foot">HydroPamplona AI <span>·</span> Análisis hidrológico de evento</footer>
       </main>}
