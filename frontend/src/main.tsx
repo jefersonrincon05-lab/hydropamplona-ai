@@ -86,7 +86,7 @@ function asCollection(geometry: Basin | null): Geography | undefined {
 
 function App() {
   const [page, setPage] = useState<Page>(pageFromHash)
-  const [dark, setDark] = useState(() => localStorage.getItem('hydropamplona-tema') === 'oscuro')
+  const [dark, setDark] = useState(() => localStorage.getItem('hydropamplona-tema-v2') !== 'claro')
   const [drawer, setDrawer] = useState(false)
   const [method, setMethod] = useState<Method>('rational')
   const [input, setInput] = useState(defaultInput)
@@ -155,7 +155,7 @@ function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    localStorage.setItem('hydropamplona-tema', dark ? 'oscuro' : 'claro')
+    localStorage.setItem('hydropamplona-tema-v2', dark ? 'oscuro' : 'claro')
   }, [dark])
 
   useEffect(() => {

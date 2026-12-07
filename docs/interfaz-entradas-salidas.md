@@ -91,3 +91,9 @@ El Excel añade las hojas «Parámetros» y «Resultados» a la tabla selecciona
   convolución del hidrograma unitario NRCS, con el pico racional como referencia.
 - Detalle científico en `docs/ciencia/16-hidrograma-de-crecida.md`.
 - El informe PDF agrega la sección 5.3 y el Excel agrega la hoja «Hidrograma».
+
+## Paleta oscura (predeterminada)
+
+- La interfaz arranca en modo oscuro: fondo de pizarra profunda (#0b1317), tarjetas #0f1a1f, acento verde agua (#5fc79b) y agua (#4cc3e6).
+- El botón de sol/luna de la cabecera cambia al modo claro, y la elección se guarda en el navegador (`hydropamplona-tema-v2`).
+- En el mapa oscuro, los cauces de mayor orden de Strahler se dibujan más luminosos. El relieve 3D usa un cielo oscuro.

@@ -33,7 +33,8 @@ type LayerKey = 'streams' | 'flow' | 'basin' | 'buildings'
 
 // Hipsometría sobria: fondo de valle verde, laderas verde gris, cumbres claras.
 const heightColors = [[58, 104, 82], [104, 146, 104], [156, 172, 136], [196, 196, 178], [240, 240, 232]]
-const SKY = 0xe4eaea
+const SKY_LIGHT = 0xe4eaea
+const SKY_DARK = 0x0e171c
 const layerStyle: Record<LayerKey, { color: string; label: string }> = {
   streams: { color: '#5fb8d6', label: 'Cauces IGAC' },
   flow: { color: '#1f7fa2', label: 'Red D8' },
@@ -255,6 +256,7 @@ export default function TerrainView({ scene, overlays = {}, caption, rainIntensi
       return
     }
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
+    const SKY = document.documentElement.dataset.theme === 'dark' ? SKY_DARK : SKY_LIGHT
     renderer.setClearColor(SKY)
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.05
