@@ -20,6 +20,7 @@ Esta carpeta reúne la investigación técnica que sustenta la plataforma y el c
 | 14 | [Gemelo urbano 3D](14-gemelo-urbano-3d.md) | Auditoría de la cartografía 1:1000, terreno urbano y regional, edificaciones con altura estimada, funciones del visor |
 | 15 | [Datos y normativa](15-datos-y-normativa.md) | NASA POWER, estaciones IDEAM, comparación con Global Watershed, marco normativo y prioridades de datos |
 | 16 | [Hidrograma de crecida](16-hidrograma-de-crecida.md) | Tc (Kirpich, Témez, California, NRCS), tormenta IDF por bloques alternos, HU NRCS y convolución, factor Cf |
+| 17 | [Morfometría y red de drenaje](17-morfometria-y-red-de-drenaje.md) | Cuenca del río Pamplonita, red D8 con orden de Strahler, leyes de Horton, hipsometría, perfil del cauce y parámetros de forma |
 | — | [Auditoría 2026-12](auditoria-2026-12.md) | Hallazgos sobre el código en `main` (commit `ddef556`) |
 
 ## Convenciones

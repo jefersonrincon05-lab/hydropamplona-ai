@@ -579,7 +579,8 @@ def _polygon_parts(geometry):
 
 def delineate_catchment(contents: bytes, longitude: float, latitude: float, condition: bool = True,
                         streams_wkb: bytes | None = None, burn_depth_m: float = 0.0,
-                        snap_radius_m: float = 0.0) -> dict:
+                        snap_radius_m: float = 0.0, stream_threshold_km2: float | None = None,
+                        extended: bool = True) -> dict:
     """Delimita las celdas D8 que drenan al punto de salida seleccionado.
 
     La búsqueda inversa parte de la celda que contiene el punto introducido.
@@ -623,6 +624,15 @@ def delineate_catchment(contents: bytes, longitude: float, latitude: float, cond
     basin = orient_polygons(transform_geometry(to_geo.transform, projected))
     center_x, center_y = _positions(terrain.transform, column, row)
     outlet_longitude, outlet_latitude = to_geo.transform(center_x, center_y)
+    detail = None
+    if extended:
+        from .morphometry import extended_morphometry
+        if stream_threshold_km2 is not None and not (math.isfinite(stream_threshold_km2) and stream_threshold_km2 > 0):
+            raise ValueError("El umbral de área para los cauces debe ser mayor que cero.")
+        detail = extended_morphometry(
+            terrain, mask, order, projected, row * width + column, to_geo, stream_threshold_km2,
+            reference_streams_wkb=streams_wkb, basin_geographic=basin,
+        )
     return {
         "basin": {
             "type": "Feature",
@@ -641,6 +651,7 @@ def delineate_catchment(contents: bytes, longitude: float, latitude: float, cond
             "moved_to_higher_accumulation": (row, column) != (clicked_row, clicked_column),
         },
         "morphometry": _morphometry(terrain, mask, order, projected),
+        "morfometria": detail,
         "area_km2": area_km2,
         "cells": cells,
         "crs": terrain.crs.to_string(),

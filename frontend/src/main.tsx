@@ -17,6 +17,7 @@ import ClimateContext from './ClimateContext'
 import { Simulation } from './InputPanel'
 import ContextPage from './ContextPage'
 import { HydroResponse, KpiStrip } from './HydroResults'
+import { BasinPanel } from './BasinPanel'
 import '@fontsource-variable/fraunces/index.css'
 import '@fontsource/ibm-plex-sans/latin-400.css'
 import '@fontsource/ibm-plex-sans/latin-500.css'
@@ -127,6 +128,8 @@ function App() {
   const [catchmentError, setCatchmentError] = useState('')
   const [outletCandidate, setOutletCandidate] = useState<Coordinate | null>(null)
   const [pickingOutlet, setPickingOutlet] = useState(false)
+  const [streamThreshold, setStreamThreshold] = useState<number | null>(null)
+  const defaultBasinRequested = useRef(false)
   const [runoffMap, setRunoffMap] = useState<ScenarioMap | null>(null)
   const version = useVersion()
 
@@ -297,17 +300,12 @@ function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  async function delineateOutlet(coordinate: Coordinate) {
+  async function runCatchment(path: string, body?: FormData) {
     setPickingOutlet(false)
     setCatchmentBusy(true)
     setCatchmentError('')
-    const parameters = new URLSearchParams({
-      longitude: String(coordinate.longitude), latitude: String(coordinate.latitude), fuente: terrainSource,
-    })
-    const body = new FormData()
-    if (terrainFile) body.set('file', terrainFile)
     try {
-      const output = await api<Catchment>(`/api/terrain/catchment?${parameters}`, body)
+      const output = await api<Catchment>(path, body)
       setCatchment(output)
       setOutletCandidate(null)
       setBasin(output.basin)
@@ -318,6 +316,36 @@ function App() {
     } finally {
       setCatchmentBusy(false)
     }
+  }
+
+  function delineateOutlet(coordinate: Coordinate, umbral = streamThreshold) {
+    const parameters = new URLSearchParams({
+      longitude: String(coordinate.longitude), latitude: String(coordinate.latitude), fuente: terrainSource,
+    })
+    if (umbral) parameters.set('umbral_km2', String(umbral))
+    const body = new FormData()
+    if (terrainFile) body.set('file', terrainFile)
+    return runCatchment(`/api/terrain/catchment?${parameters}`, body)
+  }
+
+  function loadPamplonita(umbral = streamThreshold) {
+    return runCatchment(`/api/cuenca/pamplonita${umbral ? `?umbral_km2=${umbral}` : ''}`)
+  }
+
+  // La cuenca del río Pamplonita se delimita al abrir Territorio si no hay otra cuenca activa.
+  useEffect(() => {
+    if (page === 'territorio' && !catchment && !basin && !defaultBasinRequested.current) {
+      defaultBasinRequested.current = true
+      void loadPamplonita()
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, catchment, basin])
+
+  function changeThreshold(value: number | null) {
+    setStreamThreshold(value)
+    if (!catchment) return
+    if (catchment.nombre) void loadPamplonita(value)
+    else void delineateOutlet(catchment.outlet, value)
   }
 
   function reset() {
@@ -338,7 +366,9 @@ function App() {
     overlay={overlay} dense={page === 'panel'} catalog={catalog} hydrography={hydrography} subzones={subzones} contours={(terrain?.contours as Geography | undefined) ?? officialContours} showContours={contours} terrainScene={terrain?.scene} terrainDem={terrain?.dem} onNeedTerrain={requestTerrain}
     onOutletPick={page === 'territorio' && pickingOutlet ? pickOutlet : undefined}
     outlet={(page === 'territorio' ? outletCandidate : null) ?? catchment?.outlet}
-    basinLabel={catchment ? `Cuenca delimitada · D8 · ${catchment.dem.source === 'archivo' ? 'DEM cargado' : catchment.dem.source === 'cabecera' ? 'DTM cabecera 4 m' : 'DSM municipio 30 m'}` : undefined}
+    streams={page === 'territorio' ? catchment?.morfometria?.red : undefined}
+    mainChannel={page === 'territorio' ? catchment?.morfometria?.cauce_principal.geometria ?? undefined : undefined}
+    basinLabel={catchment?.nombre ? `Cuenca del río Pamplonita · D8` : catchment ? `Cuenca delimitada · D8 · ${catchment.dem.source === 'archivo' ? 'DEM cargado' : catchment.dem.source === 'cabecera' ? 'DTM cabecera 4 m' : 'DSM municipio 30 m'}` : undefined}
     runoffDifference={page === 'escenarios' ? runoffMap?.map : undefined} runoffMethod={method}
     rainEvent={input}
   />
@@ -422,6 +452,15 @@ function App() {
               go('escorrentia')
             }} />
           {map}
+          <BasinPanel catchment={catchment} busy={catchmentBusy} error={catchmentError} threshold={streamThreshold} setThreshold={changeThreshold}
+            title={catchment?.nombre ? 'Cuenca del río Pamplonita' : 'Cuenca delimitada'}
+            onApply={() => {
+              if (!catchment) return
+              const tc = catchment.morfometria?.tiempo_concentracion?.methods.find((method) => method.id === 'temez')?.tc_min
+              setInput((current) => ({ ...current, area_km2: Number(catchment.area_km2.toFixed(4)), ...(tc ? { concentration_minutes: Math.round(tc) } : {}) }))
+              go('escorrentia')
+            }} />
+          {!catchment?.nombre && catchment && <div className="action-row"><button type="button" className="button" disabled={catchmentBusy} onClick={() => void loadPamplonita()}>Volver a la cuenca del río Pamplonita</button></div>}
           <Terrain terrain={terrain} file={terrainFile} busy={terrainBusy || catchmentBusy} error={terrainError} onFile={(file) => void loadTerrain(file)} onLoad={(source) => void loadTerrain(undefined, source)} source={terrainSource} contours={contours} setContours={setContours} />
         </div>}
         {page === 'precipitacion' && <div className="module-stack">

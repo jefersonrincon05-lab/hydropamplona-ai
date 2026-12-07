@@ -6,6 +6,7 @@ import { Compass, Layers3, Maximize, Minus, Plus, LocateFixed, Map, Play, Pause 
 import type { GeoJsonObject, Geography, Method, Moisture, Relief, Scene3D, Station, TerrainDem } from './types'
 import type { Coordinate } from './SpatialAnalysis'
 import { api, format, saveLocal } from './api'
+import { orderColor, orderWeight } from './streamStyle'
 // three.js solo se descarga al abrir la vista 3D.
 const TerrainView = lazy(() => import('./TerrainView'))
 import 'leaflet/dist/leaflet.css'
@@ -37,6 +38,9 @@ interface Props {
   onOutletPick?: (coordinate: Coordinate) => void
   outlet?: Coordinate | null
   basinLabel?: string
+  /** Red de cauces derivada del DEM con la propiedad «orden» (Strahler). */
+  streams?: Geography
+  mainChannel?: GeoJsonObject
   rainEvent?: { precipitation_mm: number; duration_minutes: number; moisture: Moisture }
 }
 
@@ -54,6 +58,7 @@ interface Layers {
   cover: boolean
   hydrography: boolean
   subzones: boolean
+  streams: boolean
 }
 
 const palette = ['#35b9aa', '#6ca7c8', '#7771c5', '#e1ac60', '#ad7cbd', '#52ab75']
@@ -67,7 +72,7 @@ export default function MapPanel(props: Props) {
   const {
     boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dense,
     dark, overlay, catalog, contours, hydrography, subzones, showContours, terrainScene, terrainDem, onNeedTerrain,
-    runoffDifference, runoffMethod, onOutletPick, outlet, basinLabel = 'Cuenca importada', rainEvent,
+    runoffDifference, runoffMethod, onOutletPick, outlet, basinLabel = 'Cuenca importada', rainEvent, streams, mainChannel,
   } = props
   const [leaflet, setLeaflet] = useState<L.Map | null>(null)
   const [rainActive, setRainActive] = useState(false)
@@ -77,7 +82,7 @@ export default function MapPanel(props: Props) {
   const map = useRef<L.Map | null>(null)
   const extent = useRef<L.LatLngBounds | null>(null)
   const [options, setOptions] = useState<Layers>({
-    boundary: true, urban: true, relief: true, thiessen: false, isohyets: false, flow: true, stations: true, catalog: true, contours: showContours, slope: false, cover: false, hydrography: false, subzones: false,
+    boundary: true, urban: true, relief: true, thiessen: false, isohyets: false, flow: true, stations: true, catalog: true, contours: showContours, slope: false, cover: false, hydrography: false, subzones: false, streams: true,
   })
   const [showLayers, setShowLayers] = useState(false)
   const [animate, setAnimate] = useState(false)
@@ -229,8 +234,33 @@ export default function MapPanel(props: Props) {
       attribution: 'Cabecera municipal · DANE',
     }).addTo(layers)
     if (basin) L.geoJSON(basin, {
-      style: { color: '#855bcc', weight: 2, fillOpacity: 0.04, interactive: false },
+      style: streams
+        ? { color: '#0b3954', weight: 2.4, fillColor: '#2b8cbe', fillOpacity: 0.07, interactive: false }
+        : { color: '#855bcc', weight: 2, fillOpacity: 0.04, interactive: false },
     }).addTo(layers)
+    if (streams && options.streams) {
+      L.geoJSON(streams, {
+        style: (feature) => {
+          const order = Number(feature?.properties?.orden) || 1
+          return { color: '#ffffff', weight: orderWeight(order) + 2, opacity: 0.55, lineCap: 'round', lineJoin: 'round', interactive: false }
+        },
+      }).addTo(layers)
+      L.geoJSON(streams, {
+        style: (feature) => {
+          const order = Number(feature?.properties?.orden) || 1
+          return { color: orderColor(order), weight: orderWeight(order), opacity: 0.95, lineCap: 'round', lineJoin: 'round' }
+        },
+        onEachFeature: (feature, layer) => {
+          const label = document.createElement('span')
+          const p = feature.properties ?? {}
+          label.textContent = `Cauce de orden ${p.orden} · ${format(p.longitud_km, 2)} km · drena ${format(p.area_drenada_km2, 2)} km²`
+          layer.bindTooltip(label, { sticky: true })
+        },
+      }).addTo(layers)
+      if (mainChannel) L.geoJSON(mainChannel, {
+        style: { color: '#c2583a', weight: 2, dashArray: '6 5', opacity: 0.95, interactive: false },
+      }).addTo(layers)
+    }
     if (outlet) L.circleMarker([outlet.latitude, outlet.longitude], {
       radius: 7, color: '#fff', weight: 2, fillColor: '#694db1', fillOpacity: 1,
       interactive: !onOutletPick,
@@ -259,7 +289,7 @@ export default function MapPanel(props: Props) {
       }
     }
     return () => { layers.remove() }
-  }, [boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dark, options, catalog, contours, hydrography, subzones, runoffDifference, differenceField, differenceMagnitude, outlet, onOutletPick])
+  }, [boundary, urban, basin, thiessen, isohyets, flow, stations, relief, synthetic, dark, options, catalog, contours, hydrography, subzones, runoffDifference, differenceField, differenceMagnitude, outlet, onOutletPick, streams, mainChannel])
 
   useEffect(() => {
     if (!map.current || !flow || !options.flow || !animate || mode !== '2d') return
@@ -351,8 +381,10 @@ export default function MapPanel(props: Props) {
     ['thiessen', 'Polígonos de Thiessen', !!thiessen && !runoffDifference],
     ['isohyets', 'Franjas de isoyetas', !!isohyets && !runoffDifference],
     ['flow', 'Trayectorias D8', !!flow],
+    ['streams', 'Red de cauces · orden de Strahler', !!streams],
   ]
-  const legend = toggles.filter(([key, , available]) => options[key] && available && key !== 'relief')
+  const legend = toggles.filter(([key, , available]) => options[key] && available && key !== 'relief' && key !== 'streams')
+  const maxOrder = Math.max(0, ...(streams?.features ?? []).map((feature) => Number(feature.properties?.orden) || 0))
   function recenter() {
     if (extent.current) map.current?.fitBounds(extent.current, { padding: [36, 40], maxZoom: 14 })
   }
@@ -423,8 +455,13 @@ export default function MapPanel(props: Props) {
             }} /> {label}
           </label>)}
         </div>}
-        {(legend.length > 0 || runoffDifference || basin) && <div className="map-legend"><strong>Leyenda</strong>{legend.map(([key, label]) => <span key={key}><i className={`legend-${key}`} />{label}</span>)}{basin && <span><i className="legend-basin" />{basinLabel}</span>}
+        {(legend.length > 0 || runoffDifference || basin) && <div className="map-legend"><strong>Leyenda</strong>{legend.map(([key, label]) => <span key={key}><i className={`legend-${key}`} />{label}</span>)}{basin && <span><i className="legend-basin" style={streams ? { background: "#0b3954" } : undefined} />{basinLabel}</span>}
           {outlet && <span><i style={{ background: '#694db1' }} />Punto de salida</span>}
+          {streams && options.streams && maxOrder > 0 && <>
+            <strong>Cauces · orden de Strahler</strong>
+            {Array.from({ length: maxOrder }, (_, i) => i + 1).map((order) => <span key={order}><i className="legend-line" style={{ background: orderColor(order), height: Math.min(7, orderWeight(order)) }} />Orden {order}</span>)}
+            {mainChannel && <span><i className="legend-line legend-dash" />Cauce principal</span>}
+          </>}
           {runoffDifference && <>
             <strong>Cambio de lámina (mm)</strong>
             <span><i style={{ background: differenceColors.decrease }} />Reducción</span>
