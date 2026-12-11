@@ -18,6 +18,7 @@ import type { Basin, TerrainResult } from './types'
 import type { VersionInfo } from './version'
 import { NumericField } from './fields'
 import { loadSimGrid, RunoffSim, type RainEvent, type SimGrid } from './rainsim'
+import { classOf, cssGradient, fetchRunoffScale, formatDischarge, rampColor, scalePosition, type RunoffScale } from './runoffScale'
 
 type Mode = 'realista' | 'topografico' | 'hidrologico'
 type Tool = 'consulta' | 'distancia' | 'area' | 'perfil'
@@ -49,9 +50,24 @@ interface Engine {
   setTool: (tool: Tool) => void
   setSimulation: (sim: RunoffSim | null) => void
   setPlayback: (playing: boolean, speed: number) => void
+  setRunoffStyle: (style: RunoffStyle) => void
   refreshWater: () => void
+  capture: () => string
   dispose: () => void
 }
+
+/** Presentación de la escorrentía: escala (fija durante el evento), transparencia, grosor y capas. */
+export interface RunoffStyle {
+  scale: Pick<RunoffScale, 'minimo' | 'maximo'> | null
+  opacity: number
+  width: number
+  cells: boolean
+  trails: boolean
+  particles: boolean
+  rain: boolean
+}
+
+const DEFAULT_STYLE: RunoffStyle = { scale: null, opacity: 0.85, width: 2.2, cells: true, trails: true, particles: true, rain: true }
 
 const LAYER_LABELS: Record<LayerKey, string> = {
   edificaciones: 'Edificaciones (IGAC, altura estimada)',
@@ -455,15 +471,42 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
   let waterTexture: THREE.DataTexture | null = null
   let waterPixels: Uint8Array | null = null
   let simTickAt = 0
+  let style: RunoffStyle = DEFAULT_STYLE
   const PARTICLES = 7000
   const particleCell = new Int32Array(PARTICLES).fill(-1)
   const particleProgress = new Float32Array(PARTICLES)
   const particlePositions = new Float32Array(PARTICLES * 3).fill(-1e6)
-  const particleGeometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(particlePositions, 3))
-  const particles = new THREE.Points(particleGeometry, new THREE.PointsMaterial({ color: '#1f6fe0', size: 3.2, sizeAttenuation: false, transparent: true, opacity: 0.85, depthWrite: false }))
+  const particleColors = new Float32Array(PARTICLES * 3)
+  const particleGeometry = new THREE.BufferGeometry()
+    .setAttribute('position', new THREE.BufferAttribute(particlePositions, 3))
+    .setAttribute('color', new THREE.BufferAttribute(particleColors, 3))
+  const particleMaterial = new THREE.PointsMaterial({ vertexColors: true, size: 3.2, sizeAttenuation: false, transparent: true, opacity: 0.85, depthWrite: false })
+  const particles = new THREE.Points(particleGeometry, particleMaterial)
   particles.frustumCulled = false
   particles.visible = false
   world.add(particles)
+  // Trayectorias: las primeras TRAILS partículas dejan una estela de TRAIL_POINTS posiciones a lo largo de la
+  // red D8, coloreada con el caudal de la celda que recorren (como las estelas del relieve 3D).
+  const TRAILS = 2400
+  const TRAIL_POINTS = 9
+  const trailHistory = new Float32Array(TRAILS * TRAIL_POINTS * 3).fill(-1e6)
+  const trailSegments = new Float32Array(TRAILS * (TRAIL_POINTS - 1) * 6).fill(-1e6)
+  const trailColors = new Float32Array(TRAILS * (TRAIL_POINTS - 1) * 6)
+  const trailGeometry = new LineSegmentsGeometry()
+  trailGeometry.setPositions(trailSegments)
+  trailGeometry.setColors(trailColors)
+  const trailMaterial = trackMaterial(new LineMaterial({ vertexColors: true, linewidth: 2.2, transparent: true, opacity: 0.85, depthWrite: false }))
+  const trails = new LineSegments2(trailGeometry, trailMaterial)
+  trails.frustumCulled = false
+  trails.visible = false
+  world.add(trails)
+  const trailStart = (trailGeometry.attributes.instanceStart as THREE.InterleavedBufferAttribute).data as THREE.InstancedInterleavedBuffer
+  const trailColorStart = (trailGeometry.attributes.instanceColorStart as THREE.InterleavedBufferAttribute).data as THREE.InstancedInterleavedBuffer
+  const rgb: [number, number, number] = [0, 0, 0]
+  const colorFor = (q: number) => {
+    if (!style.scale) return rampColor(0.5, rgb)
+    return rampColor(Math.max(0, scalePosition(q, style.scale)), rgb)
+  }
   const RAIN = 2600
   const rainPositions = new Float32Array(RAIN * 6)
   const rainGeometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(rainPositions, 3))
@@ -485,17 +528,18 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
     const raining = sim.time < sim.event.duration_min * 60
     const { cn } = sim.grid
     const q = sim.discharge
+    const scale = style.scale ?? { minimo: 1e-4, maximo: 1 }
     for (let i = 0; i < cn.length; i++) {
       const o = i * 4
-      if (!cn[i]) { waterPixels[o + 3] = 0; continue }
-      // Caudal en escala logarítmica: 10⁻⁴ m³/s apenas visible, ≥ 1 m³/s azul intenso.
-      const level = q[i] > 0 ? Math.min(1, Math.max(0, (Math.log10(q[i]) + 4) / 4)) : 0
-      const base = raining ? 0.1 : 0
-      const alpha = Math.max(base, level > 0 ? 0.25 + 0.7 * level : 0)
-      waterPixels[o] = 150 - 140 * level
-      waterPixels[o + 1] = 205 - 140 * level
-      waterPixels[o + 2] = 240 - 50 * level
-      waterPixels[o + 3] = alpha * 255
+      if (!cn[i] || !style.cells) { waterPixels[o + 3] = 0; continue }
+      // Rampa continua de seis colores en escala logarítmica entre el mínimo y el máximo del evento.
+      const level = scalePosition(q[i], scale)
+      if (level < 0) { waterPixels[o + 3] = raining ? 0.08 * 255 : 0; continue }
+      rampColor(level, rgb)
+      waterPixels[o] = rgb[0] * 255
+      waterPixels[o + 1] = rgb[1] * 255
+      waterPixels[o + 2] = rgb[2] * 255
+      waterPixels[o + 3] = Math.min(1, (0.3 + 0.7 * level) * style.opacity) * 255
     }
     waterTexture.needsUpdate = true
   }
@@ -510,6 +554,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       if (Math.random() < Math.min(1, (Math.log10(q) + 4) / 3)) {
         particleCell[p] = i
         particleProgress[p] = Math.random()
+        if (p < TRAILS) trailHistory.fill(NaN, p * TRAIL_POINTS * 3, (p + 1) * TRAIL_POINTS * 3)
         return
       }
     }
@@ -542,11 +587,43 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       const x = x1 + (x2 - x1) * k
       const y = y1 + (y2 - y1) * k
       const z = height(x, y).z
+      const py = Number.isFinite(z) ? z - Z_REF + 1.2 : -1e6
       particlePositions[p * 3] = x
-      particlePositions[p * 3 + 1] = Number.isFinite(z) ? z - Z_REF + 1.2 : -1e6
+      particlePositions[p * 3 + 1] = py
       particlePositions[p * 3 + 2] = -y
+      const color = colorFor(sim.discharge[a])
+      particleColors[p * 3] = color[0]
+      particleColors[p * 3 + 1] = color[1]
+      particleColors[p * 3 + 2] = color[2]
+      if (p < TRAILS && dtReal > 0) {
+        const h = p * TRAIL_POINTS * 3
+        const lastX = trailHistory[h + (TRAIL_POINTS - 1) * 3]
+        const lastZ = trailHistory[h + (TRAIL_POINTS - 1) * 3 + 2]
+        if (!Number.isFinite(lastX) || Math.hypot(lastX - x, lastZ + y) > 2.5) {
+          trailHistory.copyWithin(h, h + 3, h + TRAIL_POINTS * 3)
+          trailHistory[h + (TRAIL_POINTS - 1) * 3] = x
+          trailHistory[h + (TRAIL_POINTS - 1) * 3 + 1] = py + 0.3
+          trailHistory[h + (TRAIL_POINTS - 1) * 3 + 2] = -y
+        }
+        for (let k = 0; k < TRAIL_POINTS - 1; k++) {
+          const s = (p * (TRAIL_POINTS - 1) + k) * 6
+          const a0 = h + k * 3
+          const valid = Number.isFinite(trailHistory[a0]) && Number.isFinite(trailHistory[a0 + 3])
+          for (let c = 0; c < 6; c++) trailSegments[s + c] = valid ? trailHistory[a0 + c] : -1e6
+          // La cola se aclara hacia el color del terreno para dar sentido de movimiento.
+          const fade = 0.35 + 0.65 * (k / (TRAIL_POINTS - 2))
+          for (let c = 0; c < 3; c++) { trailColors[s + c] = trailColors[s + 3 + c] = rgb[c] * fade + 0.92 * (1 - fade) }
+        }
+      }
     }
     particleGeometry.attributes.position.needsUpdate = true
+    particleGeometry.attributes.color.needsUpdate = true
+    if (trails.visible) {
+      trailStart.array.set(trailSegments)
+      trailStart.needsUpdate = true
+      trailColorStart.array.set(trailColors)
+      trailColorStart.needsUpdate = true
+    }
   }
   const moveRain = (dtReal: number, focus: THREE.Vector3, distance: number) => {
     rainBox = THREE.MathUtils.clamp(distance * 0.9, 120, 3500)
@@ -606,7 +683,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
     }
     if (sim) {
       moveParticles(playing ? dt : 0)
-      const raining = playing && sim.time < sim.event.duration_min * 60
+      const raining = playing && sim.time < sim.event.duration_min * 60 && style.rain
       rain.visible = raining
       if (raining) moveRain(dt, walking ? camera.position : controls.target, walking ? 150 : camera.position.distanceTo(controls.target))
       if (playing) dirty = true
@@ -839,9 +916,14 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       particleCell.fill(-1)
       particlePositions.fill(-1e6)
       particleGeometry.attributes.position.needsUpdate = true
+      trailHistory.fill(NaN)
+      trailSegments.fill(-1e6)
+      trailStart.array.set(trailSegments)
+      trailStart.needsUpdate = true
       if (!next) {
         uniforms.uWaterOn.value = 0
         particles.visible = false
+        trails.visible = false
         rain.visible = false
         return invalidate()
       }
@@ -858,9 +940,27 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       uniforms.uWater.value = waterTexture
       uniforms.uWaterRect.value.set(g.origin_local[0], g.origin_local[1], g.columns * g.cell_m, g.rows * g.cell_m)
       uniforms.uWaterOn.value = 1
-      particles.visible = true
+      particles.visible = style.particles
+      trails.visible = style.trails
       paintWater()
       invalidate()
+    },
+    setRunoffStyle(next) {
+      style = next
+      particleMaterial.opacity = next.opacity
+      particleMaterial.size = Math.max(1.5, next.width * 1.4)
+      trailMaterial.opacity = next.opacity
+      trailMaterial.linewidth = next.width
+      particles.visible = !!sim && next.particles
+      trails.visible = !!sim && next.trails
+      if (!next.rain) rain.visible = false
+      paintWater()
+      if (sim) moveParticles(0)
+      invalidate()
+    },
+    capture() {
+      renderer.render(scene, camera)
+      return renderer.domElement.toDataURL('image/png')
     },
     setPlayback(nextPlaying, speed) {
       playing = nextPlaying
@@ -909,14 +1009,39 @@ function toLocalRings(basin: Basin, transform: CityData['manifest']['geo_to_loca
   return rings
 }
 
+/** Evento de lluvia compartido con el resto de la plataforma (mismos P, D y humedad que el panel). */
+export interface SharedEvent {
+  precipitation_mm: number
+  duration_minutes: number
+  moisture: 'dry' | 'normal' | 'wet'
+  concentration_minutes?: number
+  runoff_coefficient?: number
+  curve_number?: number
+}
+
+/** Estado de la simulación 3D que se envía a la exportación integral. */
+export interface SimulationExport {
+  precipitation_mm: number
+  duration_min: number
+  moisture: string
+  scale_mode: 'auto' | 'fija'
+  viewer_state: Record<string, string>
+  capture?: string
+}
+
 interface Props {
   version: VersionInfo | null
   basin?: Basin | null
+  event: SharedEvent
+  onEventChange: (change: Partial<SharedEvent>) => void
+  onSimulation: (state: SimulationExport | null) => void
   onCatchment: (catchment: Catchment) => void
   onUseCatchment: () => void
 }
 
-export default function CityView({ version, basin, onCatchment, onUseCatchment }: Props) {
+type SimPhase = 'sin iniciar' | 'lloviendo' | 'vaciado de la red' | 'en pausa' | 'terminado'
+
+export default function CityView({ version, basin, event, onEventChange, onSimulation, onCatchment, onUseCatchment }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const labelHost = useRef<HTMLDivElement>(null)
   const engine = useRef<Engine | null>(null)
@@ -948,9 +1073,16 @@ export default function CityView({ version, basin, onCatchment, onUseCatchment }
   const [view, setView] = useState<keyof typeof VIEWS>('general')
   const [snapRadius, setSnapRadius] = useState(25)
   const [simOpen, setSimOpen] = useState(false)
-  const [rainMm, setRainMm] = useState(42)
-  const [duration, setDuration] = useState(60)
-  const [moisture, setMoisture] = useState<'dry' | 'normal' | 'wet'>('normal')
+  // P, D y humedad vienen del escenario principal: cambiarlos aquí cambia el escenario de toda la plataforma.
+  const rainMm = event.precipitation_mm
+  const duration = event.duration_minutes
+  const moisture = event.moisture
+  const setRainMm = (value: number) => onEventChange({ precipitation_mm: value })
+  const setDuration = (value: number) => onEventChange({ duration_minutes: value })
+  const setMoisture = (value: SharedEvent['moisture']) => onEventChange({ moisture: value })
+  const [scaleMode, setScaleMode] = useState<'auto' | 'fija'>('auto')
+  const [runoffScale, setRunoffScale] = useState<RunoffScale | null>(null)
+  const [style, setStyle] = useState<RunoffStyle>(DEFAULT_STYLE)
   const [speed, setSpeed] = useState(120)
   const [playing, setPlaying] = useState(false)
   const [simBusy, setSimBusy] = useState('')
@@ -1012,6 +1144,7 @@ export default function CityView({ version, basin, onCatchment, onUseCatchment }
   }, [selection, data])
   useEffect(() => { engine.current?.setMeasure(points, tool === 'area') }, [points, tool, data])
   useEffect(() => { engine.current?.setPlayback(playing, speed) }, [playing, speed, data])
+  useEffect(() => { engine.current?.setRunoffStyle({ ...style, scale: runoffScale }) }, [style, runoffScale, data])
 
   // Red D8 del DTM de la cabecera (API existente), al activar la capa o el modo hidrológico.
   useEffect(() => {
@@ -1077,9 +1210,14 @@ export default function CityView({ version, basin, onCatchment, onUseCatchment }
       simGrid.current ??= await loadSimGrid()
       setSimBusy('Calculando el exceso SCS-CN…')
       const parameters = new URLSearchParams({ precipitacion_mm: String(rainMm), duracion_min: String(duration), humedad: moisture })
-      const response = await fetch(`/api/simulacion/lluvia?${parameters}`)
+      const [response, scaleForEvent] = await Promise.all([
+        fetch(`/api/simulacion/lluvia?${parameters}`),
+        fetchRunoffScale(rainMm, duration, moisture, scaleMode),
+      ])
       const body = await response.json()
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `Código ${response.status}`)
+      // La escala se fija al inicio y no cambia durante el evento.
+      setRunoffScale(scaleForEvent)
       const sim = new RunoffSim(simGrid.current, body as RainEvent)
       simRef.current = sim
       setSimEvent(body as RainEvent)
@@ -1097,7 +1235,27 @@ export default function CityView({ version, basin, onCatchment, onUseCatchment }
     simRef.current = null
     setSimEvent(null)
     setSimStatus(null)
+    setRunoffScale(null)
     engine.current?.setSimulation(null)
+    onSimulation(null)
+  }
+
+  /** Reinicia el evento al minuto 0 sin cambiar los parámetros ni la escala. */
+  function restartSimulation() {
+    const sim = simRef.current
+    if (!sim) return
+    const fresh = new RunoffSim(sim.grid, sim.event)
+    simRef.current = fresh
+    engine.current?.setSimulation(fresh)
+    setSimStatus(null)
+    setPlaying(false)
+  }
+
+  async function changeScaleMode(next: 'auto' | 'fija') {
+    setScaleMode(next)
+    if (!simEvent) return
+    try { setRunoffScale(await fetchRunoffScale(simEvent.precipitation_mm, simEvent.duration_min, simEvent.moisture, next)) }
+    catch (reason) { setSimBusy(`No se pudo calcular la escala: ${(reason as Error).message}`) }
   }
 
   function seek(minutes: number) {
@@ -1123,6 +1281,49 @@ export default function CityView({ version, basin, onCatchment, onUseCatchment }
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `Código ${response.status}`)
       setGlobalBasin({ state: '', area_km2: body.area_km2, basin: body.basin, note: body.note, license: body.license })
     } catch (reason) { setGlobalBasin({ state: `Sin respuesta de Global Watershed: ${(reason as Error).message}` }) }
+  }
+
+  const simTime = simStatus?.time ?? 0
+  const phase: SimPhase = !simEvent ? 'sin iniciar' : simTime >= simEvent.duration_min * 60 + 75 * 60 ? 'terminado'
+    : !playing ? 'en pausa' : simTime < simEvent.duration_min * 60 ? 'lloviendo' : 'vaciado de la red'
+  // Valor de la escorrentía bajo el cursor (celda de 8 m de la malla de simulación).
+  const hover = useMemo(() => {
+    const sim = simRef.current
+    if (!cursor || !sim || !simEvent) return null
+    const g = simEvent.grid
+    const column = Math.floor((cursor.point[0] - g.origin_local[0]) / g.cell_m)
+    const row = Math.floor((g.origin_local[1] - cursor.point[1]) / g.cell_m)
+    if (column < 0 || row < 0 || column >= g.columns || row >= g.rows) return null
+    const index = row * g.columns + column
+    if (!sim.grid.cn[index]) return null
+    return { q: sim.discharge[index], peak: sim.peak[index], cn: sim.grid.cn[index] }
+  // simStatus cambia en cada tic: recalcula el valor bajo el cursor mientras corre la simulación.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cursor, simEvent, simStatus])
+
+  useEffect(() => {
+    if (!simEvent) return  // al volver a la vista no se borra el evento ya enviado a la exportación
+    onSimulation({
+      precipitation_mm: simEvent.precipitation_mm, duration_min: simEvent.duration_min, moisture: simEvent.moisture, scale_mode: scaleMode,
+      viewer_state: {
+        'Vista': MODE_LABEL[mode], 'Perspectiva': view2d ? '2D cenital' : '3D', 'Navegación': walk ? 'Peatón' : 'Aérea',
+        'Capas de escorrentía': [style.cells && 'celdas', style.trails && 'trayectorias', style.particles && 'partículas', style.rain && 'lluvia'].filter(Boolean).join(', ') || 'ninguna',
+        'Transparencia': `${Math.round(style.opacity * 100)} %`, 'Grosor de línea': `${style.width} px`,
+        'Instante': `${(simTime / 60).toFixed(1)} min`, 'Estado': phase,
+      },
+    })
+  // Solo se informa al cambiar el estado visible, no en cada tic.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [simEvent, scaleMode, mode, view2d, walk, style, phase])
+
+  function captureForReport() {
+    const image = engine.current?.capture()
+    if (!image || !simEvent) return
+    onSimulation({
+      precipitation_mm: simEvent.precipitation_mm, duration_min: simEvent.duration_min, moisture: simEvent.moisture, scale_mode: scaleMode,
+      viewer_state: { 'Vista': MODE_LABEL[mode], 'Instante': `${(simTime / 60).toFixed(1)} min`, 'Estado': phase }, capture: image,
+    })
+    setSimBusy('Captura del visor guardada para el informe PDF y el paquete ZIP.')
   }
 
   const geo = (point: Local) => data ? applyAffine(data.manifest.local_to_geo, ...point) : [NaN, NaN]
@@ -1209,38 +1410,52 @@ export default function CityView({ version, basin, onCatchment, onUseCatchment }
     </div>
 
     {simOpen && <div className="city-card city-sim">
-      <div className="city-card-head"><b>Simulación de lluvia y escorrentía</b><button type="button" className="city-icon" onClick={() => setSimOpen(false)} aria-label="Cerrar simulación"><X size={14} /></button></div>
-      <NumericField id="sim-p" label={<>Precipitación total {rainMm === 42 && duration === 60 ? <small>(estándar ilustrativo)</small> : null}</>} unit="mm" value={rainMm} min={0} positive max={500} step={1} slider sliderMax={150}
+      <div className="city-card-head"><b>Simulación integrada de lluvia y escorrentía</b><button type="button" className="city-icon" onClick={() => setSimOpen(false)} aria-label="Cerrar simulación"><X size={14} /></button></div>
+      <p className="city-note">Evento compartido con el escenario de la plataforma: cambiar P, D o la humedad aquí actualiza los cálculos de escorrentía, el hidrograma y las exportaciones.</p>
+      <NumericField id="sim-p" label="Precipitación total del evento P" unit="mm" value={rainMm} min={0} positive max={500} step={1} slider sliderMax={150}
         onChange={setRainMm} presets={[10, 25, 42, 60, 100].map((value) => ({ label: `${value}`, value }))} />
-      <NumericField id="sim-d" label="Duración" unit="min" value={duration} min={5} max={1440} step={5} slider sliderMax={360}
+      <NumericField id="sim-d" label="Duración D" unit="min" value={duration} min={5} max={1440} step={5} slider sliderMax={360}
         onChange={setDuration} presets={[15, 30, 60, 120, 180, 360].map((value) => ({ label: `${value}`, value }))} hint="Entre 5 y 1440 min." />
-      <div className="nf"><div className="nf-head"><label>Humedad previa</label></div>
-        <div className="segmented segmented-3" role="group" aria-label="Humedad previa">
+      <div className="nf"><div className="nf-head"><label>Humedad antecedente</label></div>
+        <div className="segmented segmented-3" role="group" aria-label="Humedad antecedente">
           {(['dry', 'normal', 'wet'] as const).map((value) => <button type="button" key={value} className={moisture === value ? 'selected' : ''} aria-pressed={moisture === value} onClick={() => setMoisture(value)}>{value === 'dry' ? 'Seca · I' : value === 'normal' ? 'Normal · II' : 'Húmeda · III'}</button>)}
         </div>
       </div>
-      <p className="city-note">Intensidad media {decimals.format(rainMm / (duration / 60))} mm/h. Para diseño se debe usar la curva IDF del IDEAM de la estación representativa y el período de retorno que exija la Resolución 0330 de 2017.</p>
+      <p className="city-note">Intensidad media i = P/D = {decimals.format(rainMm / (duration / 60))} mm/h (hietograma uniforme). Para diseño use la curva IDF de la estación representativa y el período de retorno exigido por la Resolución 0330 de 2017.</p>
       <div className="city-actions">
-        <button type="button" onClick={() => void startSimulation()} disabled={!!simBusy && !simBusy.startsWith('No')}><CloudRain size={14} /> {simEvent ? 'Simular de nuevo' : 'Simular'}</button>
-        {simEvent && <button type="button" onClick={() => setPlaying(!playing)}>{playing ? <><Pause size={14} /> Pausa</> : <><Play size={14} /> Continuar</>}</button>}
-        {simEvent && <button type="button" className="secondary" onClick={resetSimulation}><RotateCcw size={14} /> Quitar</button>}
-        <label className="city-inline">Velocidad <select value={speed} onChange={(event) => setSpeed(Number(event.target.value))}>{[30, 60, 120, 300, 600].map((value) => <option key={value} value={value}>×{value}</option>)}</select></label>
+        <button type="button" onClick={() => void startSimulation()} disabled={!!simBusy && !simBusy.startsWith('No') && !simBusy.startsWith('Captura')}><CloudRain size={14} /> {simEvent ? 'Iniciar de nuevo' : 'Iniciar'}</button>
+        {simEvent && <button type="button" onClick={() => setPlaying(!playing)} disabled={phase === 'terminado'}>{playing ? <><Pause size={14} /> Pausar</> : <><Play size={14} /> Reanudar</>}</button>}
+        {simEvent && <button type="button" className="secondary" onClick={restartSimulation}><RotateCcw size={14} /> Reiniciar</button>}
+        {simEvent && <button type="button" className="secondary" onClick={resetSimulation}><X size={14} /> Quitar</button>}
+        <label className="city-inline">Velocidad <select value={speed} onChange={(change) => setSpeed(Number(change.target.value))}>{[30, 60, 120, 300, 600].map((value) => <option key={value} value={value}>×{value}</option>)}</select></label>
       </div>
+      {simEvent && (simEvent.precipitation_mm !== rainMm || simEvent.duration_min !== duration || simEvent.moisture !== moisture) &&
+        <p className="city-note">El escenario cambió: pulse «Iniciar de nuevo» para simular P = {rainMm} mm y D = {duration} min.</p>}
       {simBusy && <p className="city-note">{simBusy}</p>}
-      {simEvent && <>
-        <div className="city-field"><span>t = <b>{numbers.format((simStatus?.time ?? 0) / 60)} min</b> · lluvia caída {decimals.format(simStatus?.rain ?? 0)} de {simEvent.precipitation_mm} mm{(simStatus?.time ?? 0) < simEvent.duration_min * 60 ? ' · lloviendo' : ' · terminó la lluvia'}</span>
-          <input type="range" min={0} max={simEvent.duration_min + 75} step={1} value={Math.round((simStatus?.time ?? 0) / 60)} onChange={(event) => seek(Number(event.target.value))} aria-label="Instante de la simulación" />
+      <details className="city-assumptions" open={!!simEvent}><summary>Capas y escala de color</summary>
+        <div className="city-toggle-grid">
+          {([['cells', 'Celdas (caudal)'], ['trails', 'Trayectorias'], ['particles', 'Partículas'], ['rain', 'Lluvia']] as const).map(([key, label]) =>
+            <label key={key}><input type="checkbox" checked={style[key]} onChange={(change) => setStyle({ ...style, [key]: change.target.checked })} />{label}</label>)}
         </div>
-        <dl>
-          <dt>Área simulada</dt><dd>{decimals.format(simEvent.summary.area_km2)} km² · CN medio {decimals.format(simEvent.summary.mean_cn)} · impermeable {numbers.format(simEvent.summary.impervious_pct)} %</dd>
-          <dt>Volumen de lluvia</dt><dd>{numbers.format(simEvent.summary.rain_volume_m3)} m³</dd>
-          <dt>Escorrentía (SCS-CN)</dt><dd>{numbers.format(simEvent.summary.runoff_volume_m3)} m³ · C = {simEvent.summary.runoff_coefficient.toFixed(2)}</dd>
-          {simStatus && <><dt>Salida (río Pamplonita)</dt><dd>{simStatus.outlet.toFixed(2)} m³/s · pico {simStatus.peak.toFixed(2)} m³/s</dd>
-            <dt>Balance</dt><dd>generado {numbers.format(simStatus.generated)} m³ = salido {numbers.format(simStatus.exported)} + en tránsito {numbers.format(simStatus.transit)}</dd></>}
-        </dl>
+        <div className="city-field"><span>Transparencia de la escorrentía: <b>{Math.round(style.opacity * 100)} %</b></span>
+          <input type="range" min={0.2} max={1} step={0.05} value={style.opacity} onChange={(change) => setStyle({ ...style, opacity: Number(change.target.value) })} /></div>
+        <div className="city-field"><span>Grosor de trayectorias: <b>{style.width} px</b></span>
+          <input type="range" min={1} max={6} step={0.2} value={style.width} onChange={(change) => setStyle({ ...style, width: Number(change.target.value) })} /></div>
+        <div className="nf"><div className="nf-head"><label>Máximo de la escala</label></div>
+          <div className="segmented" role="group" aria-label="Máximo de la escala">
+            <button type="button" className={scaleMode === 'auto' ? 'selected' : ''} aria-pressed={scaleMode === 'auto'} onClick={() => void changeScaleMode('auto')}>Automático por evento</button>
+            <button type="button" className={scaleMode === 'fija' ? 'selected' : ''} aria-pressed={scaleMode === 'fija'} onClick={() => void changeScaleMode('fija')}>Fijo (10 m³/s)</button>
+          </div></div>
+      </details>
+      {simEvent && <>
+        <div className="city-field"><span>t = <b>{numbers.format(simTime / 60)} min</b> de {simEvent.duration_min + 75} · <b>{phase}</b></span>
+          <input type="range" min={0} max={simEvent.duration_min + 75} step={1} value={Math.round(simTime / 60)} onChange={(change) => seek(Number(change.target.value))} aria-label="Instante de la simulación" />
+        </div>
+        <SimResults event={simEvent} status={simStatus} shared={event} phase={phase} />
         {simStatus && simStatus.hydrograph.length > 2 && <Hydrograph points={simStatus.hydrograph} duration={simEvent.duration_min} />}
+        <div className="city-actions"><button type="button" className="secondary" onClick={captureForReport}>Guardar captura para el informe</button></div>
         <details className="city-assumptions"><summary>Método y supuestos</summary><p>{simEvent.method}</p><ul>{simEvent.assumptions.map((item) => <li key={item}>{item}</li>)}</ul>
-          <p>Las gotas son un efecto gráfico. Las partículas azules siguen la red D8 a la velocidad TR-55 de cada celda, aceleradas ×{Math.min(speed, 15)}. El color del terreno muestra el caudal transitado por celda.</p></details>
+          <p>Las gotas son un efecto gráfico ilustrativo. Las partículas y trayectorias siguen la red D8 a la velocidad TR-55 de cada celda (aceleradas ×{Math.min(speed, 15)} para que se vean); su color, como el de las celdas, es el caudal de tránsito de la celda. No representan profundidad ni extensión de inundación.</p></details>
       </>}
     </div>}
 
@@ -1268,8 +1483,8 @@ export default function CityView({ version, basin, onCatchment, onUseCatchment }
         {mode === 'hidrologico' && <><ul>{NETWORK_CLASSES.map((item) => <li key={item.label}><i className="line" style={{ background: item.color }} />Área drenada {item.label}</li>)}
           <li><i style={{ background: '#1452b8' }} />Cuerpos de agua y cauces IGAC</li><li><i className="line" style={{ background: '#ff7a1a' }} />Cuenca delimitada</li></ul>
           <p>Red D8 de área contribuyente topográfica sobre el DTM acondicionado. No es un modelo hidráulico ni muestra inundación.</p>
-          {simEvent && <><div className="city-ramp" style={{ background: 'linear-gradient(90deg, rgba(150,205,240,.4), #0a41be)' }} />
-            <div className="city-ramp-labels"><span>0,0001 m³/s</span><span>Caudal transitado</span><span>≥ 1 m³/s</span></div></>}</>}
+          </>}
+        {simEvent && runoffScale && <RunoffLegend scale={runoffScale} hover={hover} />}
         <ul className="city-legend-buildings"><li><i style={{ background: '#ece6dc' }} /><span>Edificación: huella IGAC real, <b>altura estimada</b> ({defaultHeight} m por defecto)</span></li>
           <li><i style={{ background: '#9fb3c2' }} /><span>Tanque (CDescrip IGAC)</span></li>
           <li><span>Alturas verificadas: <b>0</b> de {numbers.format(data.buildings.length)} · asignadas por el usuario: {Object.keys(overrides).length}</span></li></ul>
@@ -1387,4 +1602,49 @@ function Hydrograph({ points, duration }: { points: [number, number][]; duration
     </svg>
     <figcaption><span>Hidrograma en la salida · máx. {qMax.toFixed(2)} m³/s</span><span>0 – {Math.round(tMax)} min</span></figcaption>
   </figure>
+}
+
+type SimStatus = { time: number; rain: number; outlet: number; peak: number; generated: number; exported: number; transit: number; hydrograph: [number, number][] }
+
+/** Resultados en tiempo real del evento: cada valor sale del estado del modelo, no de una animación. */
+function SimResults({ event, status, shared, phase }: { event: RainEvent; status: SimStatus | null; shared: SharedEvent; phase: SimPhase }) {
+  const area_m2 = event.summary.area_km2 * 1e6
+  const rainSoFar = status?.rain ?? 0
+  const depth = status ? (status.generated / area_m2) * 1000 : 0
+  const rows: [string, string][] = [
+    ['Intensidad i', `${decimals.format(event.precipitation_mm / (event.duration_min / 60))} mm/h`],
+    ['Precipitación acumulada P', `${decimals.format(rainSoFar)} de ${decimals.format(event.precipitation_mm)} mm`],
+    ['Tiempo / duración', `${decimals.format((status?.time ?? 0) / 60)} min / ${numbers.format(event.duration_min)} min`],
+    ['Área simulada', `${decimals.format(event.summary.area_km2)} km² (malla D8 de 8 m)`],
+    ['CN medio de la malla', `${decimals.format(event.summary.mean_cn)} (coberturas, suelo C)`],
+    ['C del evento (Q/P)', rainSoFar > 0 ? (depth / rainSoFar).toFixed(3) : '—'],
+    ['Tc del escenario', shared.concentration_minutes ? `${decimals.format(shared.concentration_minutes)} min (panel)` : '—'],
+    ['Lámina escurrida acumulada', `${decimals.format(depth)} mm`],
+    ['Pérdidas acumuladas', `${decimals.format(Math.max(0, rainSoFar - depth))} mm`],
+    ['Volumen de escorrentía', `${numbers.format(status?.generated ?? 0)} m³ (final ${numbers.format(event.summary.runoff_volume_m3)} m³)`],
+    ['Caudal instantáneo en la salida', `${formatDischarge(status?.outlet ?? 0)} m³/s`],
+    ['Caudal pico en la salida', `${formatDischarge(status?.peak ?? 0)} m³/s`],
+    ['Balance', status ? `generado ${numbers.format(status.generated)} = salido ${numbers.format(status.exported)} + en tránsito ${numbers.format(status.transit)} m³` : '—'],
+    ['Método', 'SCS-CN por celda + depósitos lineales en D8'],
+    ['Estado', phase],
+  ]
+  if (shared.runoff_coefficient != null && shared.curve_number != null) {
+    rows.splice(6, 0, ['C y CN del panel (métodos agregados)', `C = ${shared.runoff_coefficient.toFixed(2)} · CN = ${decimals.format(shared.curve_number)}`])
+  }
+  return <dl className="city-sim-results">{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+}
+
+function RunoffLegend({ scale, hover }: { scale: RunoffScale; hover: { q: number; peak: number; cn: number } | null }) {
+  const position = hover ? scalePosition(hover.q, scale) : -1
+  const cls = hover ? classOf(hover.q, scale) : null
+  return <div className="runoff-legend">
+    <p><b>Caudal de tránsito por celda</b> <small>(m³/s · modelo conceptual de depósitos lineales)</small></p>
+    <div className="city-ramp runoff-ramp" style={{ background: cssGradient() }}>
+      {position >= 0 && <i className="runoff-marker" style={{ left: `${position * 100}%` }} aria-hidden="true" />}
+    </div>
+    <div className="city-ramp-labels"><span>{formatDischarge(scale.minimo)}</span><span>escala logarítmica</span><span>{formatDischarge(scale.maximo)}</span></div>
+    <ul className="runoff-classes">{scale.clases.map((item) => <li key={item.clase}><i style={{ background: item.color }} />{item.clase}<span>{formatDischarge(item.desde)} – {formatDischarge(item.hasta)}</span></li>)}</ul>
+    <p className="runoff-hover">{hover ? <>Bajo el cursor: <b>{formatDischarge(hover.q)} m³/s</b> · pico {formatDischarge(hover.peak)} m³/s · {cls ? cls.clase : 'bajo el mínimo'} · CN {hover.cn}</> : 'Pase el cursor sobre el terreno para leer el caudal de la celda.'}</p>
+    <p>Máximo {scale.modo === 'auto' ? 'automático por evento' : 'fijo'}: {scale.criterio_maximo}. La escala no cambia mientras corre el evento. No es profundidad ni mancha de inundación.</p>
+  </div>
 }

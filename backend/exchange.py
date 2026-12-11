@@ -9,10 +9,9 @@ from xml.etree.ElementTree import ParseError
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
-from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 from xml.sax.saxutils import escape
 
 MAX_ROWS = 20_000
@@ -204,20 +203,16 @@ def table_file(file_format: str, title: str, rows: list[dict], hydrology: tuple 
         Spacer(1, 12),
     ]
     if columns and rows:
-        for index in range(0, len(columns), 8):
-            group = columns[index:index + 8]
-            width = 735 / len(group)
-            cells = [[Paragraph(escape(str(column)[:200]), styles["BodyText"]) for column in group]]
-            cells.extend([
-                Paragraph(escape(str(row.get(column, ""))[:300]), styles["BodyText"])
-                for column in group
-            ] for row in rows)
-            table = Table(cells, colWidths=[width] * len(group), repeatRows=1)
-            table.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#cbe9ef")),
-                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#edf3f7")]),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ]))
-            elements.extend((table, Spacer(1, 12)))
-    SimpleDocTemplate(output, pagesize=landscape(A4), leftMargin=48, rightMargin=48).build(elements)
+        # Anchos proporcionales al contenido, texto completo en varias líneas, encabezado repetido y, si
+        # las columnas no caben, grupos que repiten la primera columna (sin recortar textos).
+        from .memoria import LANDSCAPE_W, table
+        elements.extend(table([str(c) for c in columns], [[row.get(c) for c in columns] for row in rows],
+                              available=LANDSCAPE_W, digits=4))
+
+    def page_number(canvas, doc):
+        canvas.setFont("Helvetica", 7.5)
+        canvas.drawRightString(landscape(A4)[0] - 45, 22, f"HydroPamplona AI · página {doc.page}")
+
+    SimpleDocTemplate(output, pagesize=landscape(A4), leftMargin=45, rightMargin=45).build(
+        elements, onFirstPage=page_number, onLaterPages=page_number)
     return output.getvalue(), "application/pdf"

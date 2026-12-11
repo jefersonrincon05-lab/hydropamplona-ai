@@ -8,7 +8,7 @@ import MapPanel from './MapPanel'
 import { OutletPanel, ScenarioMapPanel, type Catchment, type Coordinate, type ScenarioMap } from './SpatialAnalysis'
 import { api } from './api'
 import {
-  Comparison, Learning, Methodology, normalizeBasin, Notice, Precipitation, Reports, scenarioInput, scenarios, Terrain,
+  Comparison, Learning, Methodology, normalizeBasin, Notice, Precipitation, Reports, scenarioInput, scenarioRows, scenarios, Terrain,
 } from './panels'
 import type { ScenarioResult } from './panels'
 import type { Basin, DesignStormSettings, FloodResult, Geography, Method, RainData, RainResult, Relief, Runoff, RunoffInput, TerrainResult, TerrainSource } from './types'
@@ -27,6 +27,8 @@ import '@fontsource/ibm-plex-mono/latin-500.css'
 import './styles.css'
 
 const CityView = lazy(() => import('./CityView'))
+import type { SimulationExport } from './CityView'
+import { ExportModule } from './ExportModule'
 
 const defaultInput: RunoffInput = {
   intensity_mm_h: 45, duration_minutes: 60, precipitation_mm: 45, area_km2: 0.6,
@@ -129,6 +131,8 @@ function App() {
   const [outletCandidate, setOutletCandidate] = useState<Coordinate | null>(null)
   const [pickingOutlet, setPickingOutlet] = useState(false)
   const [streamThreshold, setStreamThreshold] = useState<number | null>(null)
+  // Estado de la simulación 3D (evento, escala, vista y captura) para la exportación integral.
+  const [citySimulation, setCitySimulation] = useState<SimulationExport | null>(null)
   const defaultBasinRequested = useRef(false)
   const [runoffMap, setRunoffMap] = useState<ScenarioMap | null>(null)
   const version = useVersion()
@@ -409,7 +413,14 @@ function App() {
     <div className="workspace">
       {page === 'ciudad' && <main className="city-main" id="contenido">
         <Suspense fallback={<div className="city-loading" role="status"><span className="city-spinner" /><b>Cargando el visor 3D</b></div>}>
-          <CityView version={version} basin={basin} onCatchment={(output) => {
+          <CityView version={version} basin={basin}
+            event={{ precipitation_mm: input.precipitation_mm, duration_minutes: input.duration_minutes, moisture: input.moisture,
+              concentration_minutes: input.concentration_minutes, runoff_coefficient: input.runoff_coefficient, curve_number: input.curve_number }}
+            onEventChange={(change) => setInput((current) => ({ ...current, ...change }))}
+            onSimulation={(state) => setCitySimulation((previous) => state && !state.capture && previous?.capture
+              && previous.precipitation_mm === state.precipitation_mm && previous.duration_min === state.duration_min
+              ? { ...state, capture: previous.capture } : state)}
+            onCatchment={(output) => {
             setCatchment(output)
             setOutletCandidate(null)
             setBasin(output.basin)
@@ -487,6 +498,10 @@ function App() {
         </div>}
         {page === 'contexto' && <ContextPage onStart={go} />}
         {page === 'modelos' && <Learning />}
+        {page === 'resultados' && <ExportModule context={{
+          input, method, design, rainData, synthetic, rainSource, basin, cell, band, power, scenarios: scenarioResults,
+          catchment, streamThreshold, simulation: citySimulation, geography: selectedGeography, rows: scenarioRows(scenarioResults, method),
+        }} />}
         {page === 'resultados' && <Reports rows={scenarioResults} geography={selectedGeography} method={method} runoff={result} rain={rain} input={input} design={design} />}
         {page === 'metodologia' && <Methodology result={result} />}
         <footer className="workspace-foot">HydroPamplona AI <span>·</span> Análisis hidrológico de evento</footer>

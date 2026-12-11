@@ -18,6 +18,7 @@ El tránsito celda a celda (depósito lineal explícito por celda) lo hace el na
 animarlo. No es un modelo hidráulico: no calcula profundidades, velocidades de inundación
 ni remanso.
 """
+import math
 from functools import lru_cache
 from io import BytesIO
 
@@ -167,6 +168,9 @@ def simulation_grid(dem_path: str, city_dir: str, streams_wkb: bytes | None, bur
         "cell_m": CELL_M,
         # Esquina superior izquierda en coordenadas locales del gemelo 3D.
         "origin_local": [transform.c - origin["x"], transform.f - origin["y"]],
+        # Esquina superior izquierda absoluta y CRS, para exportar GeoTIFF y CSV georreferenciados.
+        "origin_world": [float(transform.c), float(transform.f)],
+        "crs_wkt": crs.to_wkt() if crs else None,
         "downstream": flat.astype("<i4"),
         "cn": cn.ravel(),
         "velocity_cm_s": np.round(velocity * 100).astype("<u2"),
@@ -222,4 +226,191 @@ def rain_event(grid: dict, precipitation_mm: float, duration_min: float, moistur
         "method": ("Exceso SCS-CN por celda (módulo científico, CN compuesto por coberturas) y tránsito "
                    "en el navegador por depósitos lineales en cascada sobre la red D8 de 8 m, con tiempo de "
                    "residencia L/V (velocidad TR-55). No es un modelo hidráulico 2D ni un mapa de inundación."),
+    }
+
+
+# --- Escala cromática de la escorrentía (compartida con frontend/src/runoffScale.ts) ---
+RUNOFF_RAMP = ["#D5F3FF", "#9ADCF5", "#4DB7E5", "#238CC7", "#125A96", "#062C54"]
+RUNOFF_CLASSES = ["Muy baja", "Baja", "Moderada", "Media", "Alta", "Muy alta"]
+SCALE_MIN_M3_S = 1e-4
+FIXED_SCALE_MAX_M3_S = 10.0
+
+
+def equilibrium_discharge(grid: dict, event: dict) -> float:
+    """Cota superior estable del caudal por celda para el evento (m³/s).
+
+    Es el caudal de equilibrio de la celda con mayor área contribuyente activa si toda su área
+    generara el exceso del CN más alto a ritmo constante durante la tormenta:
+    q_eq = (Q_máx / D) · A_máx. No depende de la animación, así que la escala no cambia durante el evento.
+    """
+    final = np.asarray(event["cumulative_runoff_mm"][-1], dtype=float)
+    rate = float(final.max()) / 1000 / (event["duration_min"] * 60) if final.size else 0.0
+    active = grid["cn"] > 0
+    area = float(np.max(np.where(active, grid["accumulation"], 0))) * grid["cell_m"] ** 2
+    return max(rate * area, SCALE_MIN_M3_S * 10)
+
+
+def runoff_scale(grid: dict, event: dict, mode: str = "auto") -> dict:
+    maximum = FIXED_SCALE_MAX_M3_S if mode == "fija" else equilibrium_discharge(grid, event)
+    low, high = math.log10(SCALE_MIN_M3_S), math.log10(maximum)
+    edges = [10 ** (low + (high - low) * k / len(RUNOFF_RAMP)) for k in range(len(RUNOFF_RAMP) + 1)]
+    edges[0], edges[-1] = SCALE_MIN_M3_S, maximum  # extremos exactos, sin error de redondeo
+    return {
+        "variable": "Caudal de tránsito por celda (modelo conceptual de depósitos lineales)",
+        "unidad": "m³/s",
+        "normalizacion": "logarítmica (log10) entre el mínimo y el máximo de la escala",
+        "modo": mode,
+        "minimo": SCALE_MIN_M3_S,
+        "maximo": maximum,
+        "colores": RUNOFF_RAMP,
+        "clases": [{"clase": name, "desde": edges[k], "hasta": edges[k + 1], "color": RUNOFF_RAMP[k]}
+                   for k, name in enumerate(RUNOFF_CLASSES)],
+        "criterio_maximo": ("Escala fija de 10 m³/s para comparar escenarios." if mode == "fija" else
+                            "Caudal de equilibrio de la celda con mayor área contribuyente: (Q_máx/D)·A_máx."),
+    }
+
+
+def classify(values: np.ndarray, scale: dict) -> np.ndarray:
+    """Índice de clase 0–5 por valor; −1 para valores bajo el mínimo de la escala."""
+    edges = np.array([c["desde"] for c in scale["clases"]] + [scale["clases"][-1]["hasta"]])
+    index = np.searchsorted(edges, values, side="right") - 1
+    index = np.clip(index, -1, len(RUNOFF_RAMP) - 1)
+    return np.where(values < edges[0], -1, index)
+
+
+def route_event(grid: dict, event: dict, end_min: float | None = None, max_steps: int = 20_000) -> dict:
+    """Tránsito por depósitos lineales: el mismo esquema que RunoffSim (frontend/src/rainsim.ts).
+
+    Esquema de Jacobi: el volumen que sale de una celda llega a su receptora en el paso siguiente.
+    """
+    cn = grid["cn"]
+    downstream = grid["downstream"].astype(np.int64)
+    velocity = grid["velocity_cm_s"].astype(float) / 100
+    n = cn.size
+    cell = grid["cell_m"]
+    area = cell * cell
+    columns = grid["columns"]
+    active = np.flatnonzero(cn > 0)
+    index = np.arange(n)
+    target = np.where(downstream >= 0, downstream, index)
+    diagonal = (index // columns != target // columns) & (index % columns != target % columns)
+    length = np.where(diagonal, cell * math.sqrt(2), cell)
+    residence = length / np.maximum(0.05, velocity)
+    dt = float(max(0.5, min(5.0, residence[active].min())))
+    fraction = np.minimum(1.0, dt / residence)
+    receives = (downstream >= 0) & (cn[np.maximum(downstream, 0)] > 0)
+    lookup = {value: k for k, value in enumerate(event["cn_values"])}
+    cn_index = np.array([lookup.get(int(v), -1) for v in cn[active]])
+    times = np.asarray(event["times_min"], dtype=float) * 60
+    table = np.asarray(event["cumulative_runoff_mm"], dtype=float)
+
+    duration_s = event["duration_min"] * 60
+    end = (end_min * 60) if end_min else duration_s + 75 * 60
+    steps = min(max_steps, int(math.ceil(end / dt)))
+    dt = end / steps if steps == max_steps else dt
+    fraction = np.minimum(1.0, dt / residence)
+    m = active.size
+    position = np.full(n, -1, dtype=np.int64)
+    position[active] = np.arange(m)
+    storage = np.zeros(m)
+    inflow = np.zeros(m)
+    peak_a = np.zeros(m)
+    peak_time_a = np.zeros(m)
+    generated = exported = 0.0
+    outlet = event["outlet_index"]
+    hydrograph = []
+    sample = max(1, steps // 400)
+    act_fraction = fraction[active]
+    act_target = downstream[active]
+    act_receives = receives[active]
+    target_position = position[act_target[act_receives]]
+    t = 0.0
+    clock = dt * np.arange(steps + 1)
+    cumulative = np.column_stack([np.interp(clock, times, table[:, c]) for c in range(table.shape[1])])
+    increments = np.diff(cumulative, axis=0) / 1000 * area
+    safe_index = np.maximum(cn_index, 0)
+    has_cn = cn_index >= 0
+    k_outlet = np.searchsorted(active, outlet)
+    outlet_active = k_outlet < active.size and active[k_outlet] == outlet
+    for step in range(steps):
+        local = np.where(has_cn, increments[step][safe_index], 0.0)
+        generated += float(local.sum())
+        volume = storage + inflow + local
+        out = volume * act_fraction
+        storage = volume - out
+        q = out / dt
+        better = q > peak_a
+        peak_a[better] = q[better]
+        peak_time_a[better] = t + dt
+        nxt = np.bincount(target_position, weights=out[act_receives], minlength=m)
+        exported += float(out[~act_receives].sum())
+        inflow = nxt
+        t += dt
+        if step % sample == 0 or step == steps - 1:
+            q_out = float(q[k_outlet]) if outlet_active else 0.0
+            rain = event["precipitation_mm"] * min(1.0, t / duration_s)
+            hydrograph.append((t / 60, q_out, rain))
+    transit = float(storage.sum() + inflow.sum())
+    peak = np.zeros(n)
+    peak[active] = peak_a
+    peak_time = np.zeros(n)
+    peak_time[active] = peak_time_a
+    return {
+        "dt_s": dt, "steps": steps, "end_min": t / 60,
+        "peak": peak, "peak_time_s": peak_time, "active": active,
+        "hydrograph": hydrograph,
+        "generated_m3": generated, "exported_m3": exported, "in_transit_m3": transit,
+        "balance_error_pct": (generated - exported - transit) / generated * 100 if generated else 0.0,
+    }
+
+
+def simulation_summary(grid: dict, event: dict, scale_mode: str = "auto", top: int = 200) -> dict:
+    """Resultados del tránsito para exportar: hidrograma en la salida, distribución por clase y celdas."""
+    routed = route_event(grid, event)
+    scale = runoff_scale(grid, event, scale_mode)
+    active = routed["active"]
+    peaks = routed["peak"][active]
+    classes = classify(peaks, scale)
+    cell_area = grid["cell_m"] ** 2
+    distribution = []
+    for k, item in enumerate(scale["clases"]):
+        count = int((classes == k).sum())
+        distribution.append({**item, "celdas": count, "area_km2": count * cell_area / 1e6,
+                             "porcentaje": count / active.size * 100 if active.size else 0.0})
+    below = int((classes < 0).sum())
+    order = np.argsort(-peaks)[:top]
+    columns = grid["columns"]
+    ox, oy = grid["origin_local"]
+    cells = []
+    for i in order:
+        index = int(active[i])
+        row, column = divmod(index, columns)
+        cells.append({
+            "celda": index, "fila": row, "columna": column,
+            "x_local_m": ox + (column + 0.5) * grid["cell_m"], "y_local_m": oy - (row + 0.5) * grid["cell_m"],
+            "caudal_pico_m3_s": float(peaks[i]), "tiempo_pico_min": float(routed["peak_time_s"][index] / 60),
+            "area_contribuyente_km2": float(grid["accumulation"][index] * cell_area / 1e6),
+            "clase": RUNOFF_CLASSES[int(classes[i])] if classes[i] >= 0 else "Bajo el mínimo",
+        })
+    hydro = routed["hydrograph"]
+    outlet_peak = max((q for _, q, _ in hydro), default=0.0)
+    return {
+        "evento": {key: event[key] for key in ("precipitation_mm", "duration_min", "moisture")},
+        "intensidad_mm_h": event["precipitation_mm"] / event["duration_min"] * 60,
+        "resumen_evento": event["summary"],
+        "malla": {**event["grid"], "celdas_activas": int(active.size), "crs": "EPSG:9377 (local del gemelo 3D)"},
+        "paso_s": routed["dt_s"], "pasos": routed["steps"], "fin_min": routed["end_min"],
+        "volumen_generado_m3": routed["generated_m3"], "volumen_salido_m3": routed["exported_m3"],
+        "volumen_en_transito_m3": routed["in_transit_m3"], "error_balance_pct": routed["balance_error_pct"],
+        "caudal_pico_salida_m3_s": outlet_peak,
+        "tiempo_pico_salida_min": next((t for t, q, _ in hydro if q == outlet_peak), None),
+        "caudal_pico_max_celda_m3_s": float(peaks.max()) if peaks.size else 0.0,
+        "hidrograma": [{"t_min": t, "q_m3_s": q, "lluvia_acum_mm": p} for t, q, p in hydro],
+        "escala": scale,
+        "distribucion": distribution,
+        "celdas_bajo_minimo": below,
+        "celdas_mayor_caudal": cells,
+        "_peak_grid": routed["peak"],
+        "metodo": event["method"],
+        "supuestos": event["assumptions"],
     }

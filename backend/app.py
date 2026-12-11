@@ -596,6 +596,36 @@ def simulation_rain(
     return rain_event(_simulation_grid(), precipitacion_mm, duracion_min, humedad)
 
 
+@lru_cache(maxsize=8)
+def _simulation_summary(precipitation_mm: float, duration_min: float, moisture: str, scale_mode: str) -> dict:
+    from .simulation import rain_event, simulation_summary
+    grid = _simulation_grid()
+    return simulation_summary(grid, rain_event(grid, precipitation_mm, duration_min, moisture), scale_mode)
+
+
+def simulation_snapshot(precipitation_mm: float, duration_min: float, moisture: str = "normal",
+                        scale_mode: str = "auto") -> dict:
+    """Resultado de la simulación 3D integrada (mismo cálculo que el visor), en caché por evento."""
+    if not (0 < precipitation_mm <= 500 and 5 <= duration_min <= 1440):
+        raise ValueError("La simulación 3D admite P en (0, 500] mm y D entre 5 y 1440 min.")
+    if moisture not in ("dry", "normal", "wet") or scale_mode not in ("auto", "fija"):
+        raise ValueError("Humedad o modo de escala no válidos.")
+    return _simulation_summary(round(precipitation_mm, 4), round(duration_min, 4), moisture, scale_mode)
+
+
+@app.get("/api/simulacion/escala")
+def simulation_scale(
+    precipitacion_mm: float = Query(default=42, gt=0, le=500),
+    duracion_min: float = Query(default=60, ge=5, le=1440),
+    humedad: Literal["dry", "normal", "wet"] = Query(default="normal"),
+    modo: Literal["auto", "fija"] = Query(default="auto"),
+):
+    """Escala cromática de la escorrentía del evento (mínimo, máximo y clases) para la leyenda del visor."""
+    from .simulation import rain_event, runoff_scale
+    grid = _simulation_grid()
+    return runoff_scale(grid, rain_event(grid, precipitacion_mm, duracion_min, humedad), modo)
+
+
 GLOBAL_WATERSHED_URL = "https://mghydro.com/app/watershed_api"
 
 
@@ -703,3 +733,64 @@ def frontend():
     if not index.exists():
         raise HTTPException(503, "Compila el frontend con npm run build.")
     return FileResponse(index)
+
+
+class SnapshotInput(BaseModel):
+    """Escenario completo de la interfaz: el servidor recalcula cada módulo y arma una instantánea única."""
+    model_config = ConfigDict(allow_inf_nan=False)
+    title: str = Field(default="Memoria de cálculo hidrológico", max_length=250)
+    project: str | None = Field(default=None, max_length=250)
+    data_status: str | None = Field(default=None, max_length=250)
+    hydrology: RunoffInput
+    method: Literal["rational", "scs_cn"] = "rational"
+    design: dict | None = None
+    stations: list[dict] = Field(default_factory=list, max_length=500)
+    records: list[dict] = Field(default_factory=list, max_length=20000)
+    rain_source: str | None = Field(default=None, max_length=2000)
+    synthetic: bool = False
+    basin: dict | None = None
+    cell_size_m: float | None = Field(default=None, gt=0, le=5000)
+    band_width_mm: float | None = Field(default=None, gt=0, le=500)
+    power: float | None = Field(default=None, gt=0, le=6)
+    scenarios: list[dict] = Field(default_factory=list, max_length=20)
+    catchment: dict | None = None
+    simulation: dict | None = None
+    rows: list[dict[str, str | int | float | bool | None]] = Field(default_factory=list, max_length=5000)
+    geography: dict | None = None
+    modules: list[str] | None = None
+    files: list[Literal["xlsx", "pdf", "json", "csv", "geojson", "gpkg", "tif"]] | None = None
+    images: dict[str, str] | None = None
+
+    @model_validator(mode="after")
+    def check_images(self):
+        total = sum(len(v) for v in (self.images or {}).values())
+        if total > 12 * 1024**2:
+            raise ValueError("Las capturas del visor superan 12 MB en total.")
+        return self
+
+
+def _snapshot(request: SnapshotInput) -> dict:
+    from .snapshot import build_snapshot
+    return build_snapshot(request.model_dump(), build_info())
+
+
+@app.post("/api/exportacion/{file_format}")
+def full_export_api(file_format: Literal["xlsx", "pdf", "json", "zip"], request: SnapshotInput):
+    """Exportación integral: libro de Excel de 16 hojas, memoria PDF, JSON o paquete ZIP con metadatos."""
+    snapshot = _snapshot(request)
+    stem = f"hydrolab-{snapshot['meta']['id'].lower()}"
+    if file_format == "json":
+        from .package import snapshot_json
+        content, media = snapshot_json(snapshot), "application/json"
+    elif file_format == "xlsx":
+        from .workbook import build_workbook
+        content, media = build_workbook(snapshot), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    elif file_format == "pdf":
+        from .memoria import build_report
+        content, media = build_report(snapshot), "application/pdf"
+    else:
+        from .package import build_package
+        content, media = build_package(snapshot, request.model_dump()), "application/zip"
+    return Response(content, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{stem}.{file_format}"',
+                             "X-Escenario": snapshot["meta"]["id"]})
