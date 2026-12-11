@@ -1,10 +1,11 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   ArrowDownToLine, ArrowRight, BarChart3, BookOpen, BrainCircuit, Calculator, CloudRain, FileSpreadsheet,
   FileUp, FlaskConical, Info, Layers3, Mountain, Waves,
 } from 'lucide-react'
 import { api, download, format, saveLocal } from './api'
 import { NumericField } from './fields'
+import { IdeamEventPicker, IdeamStations, ObservedHyetograph } from './IdeamData'
 import type { Basin, DesignStormSettings, Geography, Method, RainData, RainResult, Runoff, RunoffInput, TerrainResult, TerrainSource } from './types'
 
 export function FileInput({ accept, label, disabled, onFile }: {
@@ -58,10 +59,18 @@ const metrics: Record<Metric, { label: string; unit: string }> = {
   runoff_mm: { label: 'Lámina de escorrentía', unit: 'mm' },
 }
 
+/** Decimales por tipo de columna: volúmenes enteros, láminas y caudales con 2, porcentajes con 1. */
+function digitsFor(key: string) {
+  if (/_m3$|^volumen/.test(key)) return 0
+  if (/_pct$|pct_/.test(key)) return 1
+  if (/_mm$|_m3_s$|_mm_h$|^pico/.test(key)) return 2
+  return 3
+}
+
 export function Table({ rows, columns }: { rows: Record<string, unknown>[]; columns: [string, string][] }) {
   return <div className="table-scroll"><table><thead><tr>{columns.map(([key, label]) => <th key={key} scope="col">{label}</th>)}</tr></thead>
     <tbody>{rows.map((row, index) => <tr key={index}>{columns.map(([key]) =>
-      <td key={key}>{typeof row[key] === 'number' ? format(row[key] as number, 3) : row[key] == null ? '—' : String(row[key])}</td>,
+      <td key={key}>{typeof row[key] === 'number' ? format(row[key] as number, digitsFor(key)) : row[key] == null ? '—' : String(row[key])}</td>,
     )}</tr>)}</tbody></table></div>
 }
 
@@ -102,7 +111,7 @@ export function Comparison({ rows, method, detailed, onOpen }: { rows: ScenarioR
           <div className="bar-chart" role="list" aria-label={metrics[metric].label}>
           {values.map(({ scenario, result }) => {
             const value = result[method][metric]
-            return <div className="bar-row" role="listitem" key={scenario.id}><span>{detailed ? scenario.name : scenario.label}</span><div className="bar-track"><i style={{ width: `${(value ?? 0) * 100 / max}%`, backgroundColor: scenario.color }} /></div><b>{format(value, 2)}</b></div>
+            return <div className="bar-row" role="listitem" key={scenario.id}><span>{detailed ? scenario.name : scenario.label}</span><div className="bar-track"><i style={{ width: `${(value ?? 0) * 100 / max}%`, backgroundColor: scenario.color }} /></div><b>{format(value, metric === 'volume_m3' ? 0 : 2)}</b></div>
           })}
           </div>
         </div>
@@ -129,10 +138,10 @@ export function scenarioRows(rows: ScenarioResult[], method: Method) {
   }))
 }
 
-export function Precipitation({ rain, data, source, busy, error, band, setBand, cell, setCell, power, setPower, onFile, onDemo, onBasin, onCalculate, onInterval, onApply, setOverlay }: {
+export function Precipitation({ rain, data, source, busy, error, band, setBand, cell, setCell, power, setPower, onFile, onDemo, onIdeam, onBasin, onCalculate, onInterval, onApply, setOverlay }: {
   rain: RainResult | null; data: RainData | null; source: string; busy: boolean; error: string;
   band: number; setBand: (band: number) => void; cell: number; setCell: (cell: number) => void;
-  power: number; setPower: (power: number) => void; onFile: (file: File) => void; onDemo: () => void;
+  power: number; setPower: (power: number) => void; onFile: (file: File) => void; onDemo: () => void; onIdeam: (fecha: string) => void;
   onBasin: (file: File) => void; onCalculate: () => void; onInterval: (timestamp: string) => void; onApply: (amount: number) => void;
   setOverlay: (overlay: 'thiessen' | 'isohyets') => void
 }) {
@@ -153,6 +162,7 @@ export function Precipitation({ rain, data, source, busy, error, band, setBand, 
     <section className="card">
       <CardHeader title="Análisis de precipitación" subtitle="Estima la lluvia media sobre el área de estudio" icon={<CloudRain size={19} />} />
       <div className="panel-body module-stack">
+        <IdeamEventPicker busy={busy} current={data?.fecha} onLoad={onIdeam} />
         <div className="action-row">
           <FileInput label="Importar CSV o Excel" accept=".csv,.xlsx" disabled={busy} onFile={onFile} />
           <FileInput label="Importar cuenca GeoJSON" accept=".geojson,.json" disabled={busy} onFile={onBasin} />
@@ -178,6 +188,8 @@ export function Precipitation({ rain, data, source, busy, error, band, setBand, 
             hint="Peso de la distancia: valores altos dan más peso a la estación más cercana." />
           <button className="button button-primary" type="button" disabled={busy || !data?.stations.length} onClick={onCalculate}><Calculator size={16} />{busy ? 'Procesando…' : 'Calcular precipitación'}</button>
         </div>
+        {!!data?.excluidas?.length && <p className="muted compact">Sin registro completo ese año (no se usan): {data.excluidas.join(', ')}.</p>}
+        {data?.hietograma_10min && <ObservedHyetograph data={data} />}
         {!!data?.stations.length && <Table rows={data.stations as unknown as Record<string, unknown>[]} columns={[['id', 'Punto'], ['longitude', 'Longitud'], ['latitude', 'Latitud'], ['precipitation_mm', 'Precipitación (mm)']]} />}
       </div>
     </section>
@@ -208,6 +220,7 @@ export function Precipitation({ rain, data, source, busy, error, band, setBand, 
         <details className="calculation-detail"><summary>Áreas entre isoyetas</summary><Table rows={rain.isohyet_areas} columns={[['lower_mm', 'Desde (mm)'], ['upper_mm', 'Hasta (mm)'], ['area_km2', 'Área (km²)'], ['representative_mm', 'Representante (mm)'], ['contribution_mm', 'Aporte (mm)']]} /></details>
       </div>
     </section>}
+    <IdeamStations />
     {columns.length > 0 && <section className="card">
       <CardHeader title="Hietograma" subtitle="Media aritmética de lluvia (mm) por intervalo · hasta 48 marcas recientes" icon={<BarChart3 size={19} />} />
       <div className="panel-body module-stack">
@@ -227,7 +240,7 @@ export function Methodology({ result }: { result: Runoff | null }) {
     { method: 'Racional', balance: result?.rational.water_balance },
     { method: 'SCS-CN', balance: result?.scs_cn.water_balance },
   ].flatMap(({ method, balance }) => balance ? [{
-    method, residual: balance.residual_m3 + 0, relative: balance.relative_error * 100,
+    method, residual: Math.abs(balance.residual_m3) < 0.5 ? 0 : balance.residual_m3, relative: balance.relative_error * 100,
     status: balance.within_tolerance ? 'Dentro de tolerancia' : 'Fuera de tolerancia',
   }] : [])
   return <section className="card">
@@ -269,11 +282,12 @@ export function Methodology({ result }: { result: Runoff | null }) {
         <li>Zanaga, D. et al. (2022). ESA WorldCover 10 m 2021 v200. doi:10.5281/zenodo.7254221.</li>
         <li>IGAC. Cartografía básica 1:1000 y 1:25 000 de Pamplona (curvas de nivel, drenaje, edificaciones).</li>
         <li>IDEAM. Catálogo Nacional de Estaciones (CC BY-SA 4.0).</li>
+        <li>IDEAM. Precipitación, registros de 10 min de estaciones automáticas. datos.gov.co, conjunto s54a-sgyg (CC BY-SA 4.0). Control de calidad e IDF indicativa en la plataforma (scripts/procesar_ideam.py).</li>
         <li>NASA POWER (Langley Research Center). Serie diaria de precipitación de la celda de Pamplona.</li>
       </ul>
       <h3>Créditos y cómo citar</h3>
-      <p>El código de HydroPamplona fue desarrollado con asistencia de agentes de inteligencia artificial, bajo la dirección y revisión de su autor: <b>OpenAI Codex</b> (motor hidrológico y módulos científicos), <b>Google Antigravity</b> (interfaz y cartografía) y <b>Claude</b>, de Anthropic, mediante <b>Claude Code</b> (simulación 3D, exportación, hietograma triangular, curva IDF e interfaz). Las ecuaciones provienen de las referencias citadas y se verifican con pruebas automáticas contra soluciones a mano; la responsabilidad del uso de los resultados es de quien los aplica.</p>
-      <p className="muted compact">Cita sugerida: HydroPamplona AI. Laboratorio de hidrología urbana del río Pamplonita Versión indicada en el pie de la página. Desarrollado con asistencia de OpenAI Codex, Google Antigravity y Claude (Anthropic, Claude Code). https://hydropamplona-ai-production.up.railway.app</p>
+      <p>El código de HydroPamplona fue desarrollado con asistencia de agentes de inteligencia artificial, bajo la dirección y revisión de su autor: <b>OpenAI Codex</b> (motor hidrológico y módulos científicos), <b>Google Antigravity</b> (interfaz y cartografía) y <b>Claude</b>, de Anthropic, mediante <b>Claude Code</b> (simulación 3D, exportación, hietograma triangular, curva IDF, integración de datos IDEAM e interfaz). Las ecuaciones provienen de las referencias citadas y se verifican con pruebas automáticas contra soluciones a mano; la responsabilidad del uso de los resultados es de quien los aplica.</p>
+      <p className="muted compact">Cita sugerida: HydroPamplona AI. Laboratorio de hidrología urbana del río Pamplonita. Versión indicada en el pie de la página. Desarrollado con asistencia de OpenAI Codex, Google Antigravity y Claude (Anthropic, Claude Code). https://hydropamplona-ai-production.up.railway.app</p>
       <Notice>Los resultados son estimaciones hidrológicas de evento. Un pronóstico de inundación requiere un modelo hidráulico calibrado y validado.</Notice>
     </div>
   </section>
@@ -343,6 +357,8 @@ export function Learning() {
     try { setResult(await api('/api/learning')); setStatus('loaded') }
     catch (error) { setError((error as Error).message); setStatus('empty') }
   }
+  // Se evalúa al abrir la página para que no aparezca vacía (la evaluación es determinista y tarda segundos).
+  useEffect(() => { void train() }, [])
   const names: Record<string, string> = { linear_regression: 'Regresión lineal', random_forest: 'Random Forest', xgboost: 'XGBoost' }
   const models = result?.metrics
   const rows = Array.isArray(models) ? models : models && typeof models === 'object'

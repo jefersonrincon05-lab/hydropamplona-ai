@@ -14,6 +14,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from . import ideam
 from .exchange import import_stations, table_file
 from .hydro_units import area_weighted_mean
 from .science import precipitation, runoff
@@ -130,6 +131,22 @@ def demo():
         "scenario": DEMO_SCENARIO,
         "provenance": "Lluvia sintética asignada a ubicaciones del catálogo IDEAM. Sin observaciones de campo.",
     }
+
+
+@app.get("/api/ideam")
+def ideam_overview():
+    data = ideam.overview()
+    if data is None:
+        raise HTTPException(503, "El resumen de estaciones IDEAM no está disponible.")
+    return data
+
+
+@app.get("/api/ideam/evento")
+def ideam_event(fecha: str | None = Query(default=None, max_length=10)):
+    data = ideam.event(fecha)
+    if data is None:
+        raise HTTPException(404, "No hay un evento IDEAM con esa fecha.")
+    return data
 
 
 class Station(BaseModel):

@@ -62,6 +62,12 @@ export interface RainData {
   timestamp?: string | null
   provenance?: unknown
   scenario?: Partial<RunoffInput>
+  fecha?: string
+  hietograma_10min?: [string, number][]
+  inicio?: string
+  fin?: string
+  max_10min_mm?: number
+  excluidas?: string[]
 }
 
 export type TerrainSource = 'municipio' | 'cabecera'

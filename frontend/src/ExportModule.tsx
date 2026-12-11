@@ -52,7 +52,7 @@ export function buildSnapshotInput(context: ExportContext, options: { modules?: 
     moisture: input.moisture, scale_mode: 'auto' as const, domain: 'zona' as const, viewer_state: { 'Estado': 'no abierta en el visor; calculada en el servidor' } }
   return {
     title: options.title || 'Memoria de cálculo hidrológico',
-    data_status: context.synthetic ? 'Escenario ilustrativo con lluvia sintética' : rainData ? 'Escenario con estaciones cargadas por el usuario' : 'Escenario ilustrativo con parámetros editables',
+    data_status: context.synthetic ? 'Escenario ilustrativo con lluvia sintética' : rainData?.fecha ? `Lluvia observada IDEAM del ${rainData.fecha} (datos.gov.co, s54a-sgyg) · demás parámetros de escenario` : rainData ? 'Escenario con estaciones cargadas por el usuario' : 'Escenario ilustrativo con parámetros editables',
     hydrology: input, method: context.method, design: context.design,
     stations: rainData?.stations ?? [], records: rainData?.records ?? [], rain_source: context.rainSource || null,
     synthetic: context.synthetic, basin: context.basin, cell_size_m: context.cell, band_width_mm: context.band, power: context.power,

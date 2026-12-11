@@ -259,6 +259,21 @@ function App() {
     finally { setRainBusy(false) }
   }
 
+  async function loadIdeamEvent(fecha?: string) {
+    setRainBusy(true)
+    setRainError('')
+    try {
+      const next = await api<RainData>(`/api/ideam/evento${fecha ? `?fecha=${encodeURIComponent(fecha)}` : ''}`)
+      setRainData(next)
+      setSynthetic(false)
+      setRainSource(String(next.provenance ?? ''))
+      await calculateRain(next)
+    } catch {
+      setRainBusy(false)
+      await loadRain()
+    } finally { setRainBusy(false) }
+  }
+
   async function selectRainInterval(timestamp: string) {
     if (!rainData?.records || rainData.timestamp === timestamp) return
     const stations = rainData.records
@@ -351,7 +366,7 @@ function App() {
   useEffect(() => {
     if (page === 'precipitacion' && !rainData && !rainBusy && !defaultRainRequested.current) {
       defaultRainRequested.current = true
-      void loadRain()
+      void loadIdeamEvent()
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, rainData, rainBusy])
@@ -457,7 +472,7 @@ function App() {
           </div>}
         </div>
         {['panel', 'escorrentia', 'escenarios'].includes(page) && <>
-          <div className="provenance"><span /><div>{hasMeasuredRain ? 'Lluvia estimada con datos importados · demás parámetros de escenario' : 'Escenario ilustrativo · parámetros editables'}</div></div>
+          <div className="provenance"><span /><div>{hasMeasuredRain ? (rainData?.fecha ? `Lluvia observada IDEAM del ${rainData.fecha} · demás parámetros de escenario` : 'Lluvia estimada con datos importados · demás parámetros de escenario') : 'Escenario ilustrativo · parámetros editables'}</div></div>
           {runoffError && <Notice warning>{runoffError}</Notice>}
           {page === 'escenarios' && value?.warnings?.map((warning) => <Notice key={warning} warning>{warning}</Notice>)}
         </>}
@@ -488,7 +503,7 @@ function App() {
         {page === 'precipitacion' && <div className="module-stack">
           <Precipitation rain={rain} data={rainData} source={rainSource} busy={rainBusy} error={rainError}
             band={band} setBand={setBand} cell={cell} setCell={setCell} power={power} setPower={setPower}
-            onFile={(file) => void loadRain(file)} onDemo={() => void loadRain()} onBasin={(file) => void loadBasin(file)}
+            onFile={(file) => void loadRain(file)} onDemo={() => void loadRain()} onIdeam={(fecha) => void loadIdeamEvent(fecha)} onBasin={(file) => void loadBasin(file)}
             onCalculate={() => void calculateRain()} onInterval={(timestamp) => void selectRainInterval(timestamp)} setOverlay={(layer) => {
               setOverlay(layer)
               document.getElementById('mapa-precipitacion')?.scrollIntoView({ block: 'center' })
@@ -515,7 +530,7 @@ function App() {
         }} />}
         {page === 'resultados' && <Reports rows={scenarioResults} geography={selectedGeography} method={method} runoff={result} rain={rain} input={input} design={design} />}
         {page === 'metodologia' && <Methodology result={result} />}
-        <footer className="workspace-foot">HydroPamplona AI <span>·</span> Análisis hidrológico de evento</footer>
+        <footer className="workspace-foot">HydroPamplona AI <span>·</span> Análisis hidrológico de evento <span>·</span> Datos: IDEAM, IGAC, Copernicus, ESA, NASA POWER <span>·</span> Desarrollado con asistencia de IA: OpenAI Codex, Google Antigravity y Claude (Anthropic)</footer>
       </main>}
     </div>
   </div>

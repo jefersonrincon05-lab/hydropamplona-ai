@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api'
 import { NumericField } from './fields'
+import { useIdeamIdf } from './IdeamData'
 import type { ConcentrationResult, DesignStormSettings, FloodResult } from './types'
 
 const n0 = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 })
@@ -249,6 +250,7 @@ export function StormDistribution({ design, setDesign, total, duration, tc }: {
   design: DesignStormSettings; setDesign: (value: DesignStormSettings) => void; total?: number; duration?: number; tc?: number
 }) {
   const idf = design.idf
+  const observed = useIdeamIdf()
   const setIdf = (key: keyof typeof idf, value: number) => setDesign({ ...design, idf: { ...idf, [key]: value } })
   const peak = <NumericField id="idf_peak" label={design.mode === 'triangular' ? 'Coeficiente de avance r = ta/Td' : 'Posición del pico'} value={design.peak_position} min={0} max={1} step={0.05} slider
     presets={[{ label: 'inicio', value: 0.25 }, { label: 'centro', value: 0.5 }, { label: 'final', value: 0.75 }]}
@@ -265,7 +267,14 @@ export function StormDistribution({ design, setDesign, total, duration, tc }: {
     <NumericField id="idf_T" label="Período de retorno T" unit="años" value={idf.return_period_years} min={1} positive max={10000} step={1}
       presets={IDF_PERIODS.map((t) => ({ label: String(t), value: t }))} onChange={(v) => setIdf('return_period_years', v)} />
     <IdfChart idf={idf} tc={tc} duration={duration} />
-    <p className="nf-warn">Los coeficientes iniciales son de ejemplo y no corresponden a ninguna estación. Reemplázalos por los de la curva IDF del IDEAM para Pamplona o por los de un estudio local.</p>
+    {observed && observed.ajuste.k === idf.k && observed.ajuste.n === idf.n
+      ? <p className="nf-warn">Curva en uso: ajuste indicativo a {observed.anios} años completos de la estación automática Universidad de Pamplona. Para diseño se requiere la IDF oficial del IDEAM o un estudio con serie larga (Res. 0330 de 2017).</p>
+      : <p className="nf-warn">Los coeficientes iniciales son de ejemplo y no corresponden a ninguna estación. Reemplázalos por los de la curva IDF del IDEAM para Pamplona, por los de un estudio local o por el ajuste indicativo a la estación automática.</p>}
+    {observed && <div className="idf-observed">
+      <button type="button" className="button" onClick={() => setDesign({ ...design, idf: { ...idf, k: observed.ajuste.k, m: observed.ajuste.m, c: observed.ajuste.c, n: observed.ajuste.n } })}>
+        Usar IDF ajustada a la estación Universidad de Pamplona (IDEAM)</button>
+      <p className="muted compact">i = {n1.format(observed.ajuste.k)} · T<sup>{n3.format(observed.ajuste.m)}</sup> / (t + {n1.format(observed.ajuste.c)})<sup>{n3.format(observed.ajuste.n)}</sup> · R² = {n3.format(observed.ajuste.r2)} · {observed.anios} años completos de registros de 10 min (datos.gov.co, s54a-sgyg). {observed.metodo}. {observed.advertencia} No es la IDF oficial del IDEAM.</p>
+    </div>}
   </div>
   return <div className="storm-dist">
     <div className="nf-head"><label>Distribución temporal</label></div>
