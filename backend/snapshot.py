@@ -38,6 +38,8 @@ SOURCES = [
     ("Cobertura del suelo", "ESA WorldCover 2021 (10 m) y capas IGAC 1:1000"),
     ("Red hidrográfica", "IGAC drenaje sencillo y doble 1:25 000 y 1:1000"),
     ("Estaciones", "Catálogo de estaciones IDEAM (CC BY-SA 4.0); valores según la fuente cargada"),
+    ("Lluvia observada", "IDEAM, Precipitación (registros de 10 min), datos.gov.co conjunto s54a-sgyg, CC BY-SA 4.0; "
+                         "control de calidad e IDF indicativa de la plataforma (Gumbel por momentos, Chow et al., 1988, §12.2)"),
     ("Método racional", "Kuichling (1889); FHWA HEC-22 (2024) para el factor de frecuencia"),
     ("SCS-CN e hidrograma unitario", "USDA-NRCS National Engineering Handbook, parte 630, caps. 9, 10, 15 y 16"),
     ("Velocidad de flujo", "USDA-NRCS TR-55 (1986), apéndice F"),
@@ -51,7 +53,7 @@ SOURCES = [
     ("Norma", "MVCT, Resolución 0330 de 2017 (RAS), art. 135 y tabla 16"),
     ("Desarrollo del software", "Código desarrollado con asistencia de agentes de IA: OpenAI Codex (motor hidrológico), "
                                 "Google Antigravity (interfaz y cartografía) y Claude de Anthropic mediante Claude Code "
-                                "(simulación 3D, exportación e interfaz). Los cálculos se verifican con pruebas automáticas."),
+                                "(simulación 3D, exportación, datos IDEAM e interfaz). Los cálculos se verifican con pruebas automáticas."),
 ]
 
 

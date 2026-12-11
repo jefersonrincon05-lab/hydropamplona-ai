@@ -21,7 +21,7 @@ Abrir [http://localhost:3000](http://localhost:3000). FastAPI publica los contra
 
 1. Explorar las capas disponibles en el mapa. En Territorio, seleccionar una salida para delimitar el área contribuyente con el DEM. En Precipitación también se puede cargar un polígono o multipolígono GeoJSON WGS 84.
 2. Cargar un CSV UTF-8 o un Excel XLSX. La primera fila requiere `id,longitud,latitud,precipitacion_mm`. La tabla puede incluir `fecha` en ISO 8601 sin zona horaria, con el mismo intervalo de acumulación en todas las estaciones comparadas. La interfaz abre el intervalo más reciente y permite escoger otro para recalcular. Usar un punto como separador decimal en CSV delimitado por coma.
-3. Comparar precipitación aritmética, Thiessen e isoyetas. Revisar las franjas, pesos y áreas.
+3. O usar la lluvia observada: Precipitación carga automáticamente un evento real de las estaciones automáticas del IDEAM (registros de 10 min, datos.gov.co `s54a-sgyg`) y permite elegir entre los 20 días de mayor lluvia en la estación Universidad de Pamplona. Comparar precipitación aritmética, Thiessen e isoyetas. Revisar las franjas, pesos y áreas.
 4. Alterar los parámetros del simulador y comparar escenarios. Con una cuenca activa, seleccionar una alternativa para mapear la diferencia de lámina respecto de los parámetros activos. Los campos hidrológicos precargados sirven para explorar el método.
 5. Consultar el análisis topográfico disponible o subir un GeoTIFF de elevación con CRS declarado y valores en metros. Exportar los resultados desde la interfaz: la exportación integral genera un libro de Excel de 16 hojas, la memoria de cálculo en PDF y un paquete ZIP con metadatos, todos del mismo escenario.
 
@@ -34,6 +34,8 @@ python -m pytest -q
 npm run build --prefix frontend
 ```
 
+- [Ejemplo integral con la lluvia real del 18 de septiembre de 2019](docs/ejemplos/integral/README.md)
+- [Lluvia observada del IDEAM: descarga, control de calidad e IDF indicativa](docs/datos-ideam.md)
 - [Contexto hidrológico y geológico de Pamplona (introducción)](docs/contexto-pamplona.md)
 - [Interfaz: ingreso de datos y salidas](docs/interfaz-entradas-salidas.md)
 - [Arquitectura](docs/arquitectura.md)

@@ -8,6 +8,7 @@
  */
 import { ArrowRight, BookOpen, Building2, CloudRain, Droplets, Layers, Mountain, ShieldAlert, Waves } from 'lucide-react'
 import ClimateContext from './ClimateContext'
+import { IdeamStations } from './IdeamData'
 
 type Source = { id: number; label: string; url: string }
 
@@ -24,6 +25,10 @@ const sources: Source[] = [
   { id: 10, label: 'SGC — Sistema de consulta de la amenaza sísmica de Colombia (consulta oficial de Aa y Av)', url: 'https://amenazasismica.sgc.gov.co/portal/sites/' },
   { id: 11, label: 'Britannica — Pamplona, Colombia (fundación en 1549)', url: 'https://britannica.com/place/Pamplona-Colombia' },
   { id: 12, label: 'NASA POWER (MERRA-2), procesado en la plataforma: data/pamplona-nasa-power.json', url: 'https://power.larc.nasa.gov/' },
+  { id: 13, label: 'IDEAM — Precipitación, registros de 10 min de estaciones automáticas (datos.gov.co, conjunto s54a-sgyg, CC BY-SA 4.0), procesado en la plataforma: data/ideam/resumen.json', url: 'https://www.datos.gov.co/d/s54a-sgyg' },
+  { id: 14, label: 'Vanguardia (10 de julio de 2026) — Lluvias desatan emergencia en los Santanderes', url: 'https://www.vanguardia.com/santander/2026/07/10/lluvias-desatan-emergencia-en-santanderes-municipios-afectados-vias-colapsadas-y-familias-damnificadas/' },
+  { id: 15, label: 'Policía Nacional — Rescate de animales afectados por las fuertes lluvias en Pamplona (creciente del río Pamplonita)', url: 'https://www.policia.gov.co/noticia/pusimos-salvo-tres-animales-afectados-por-las-fuertes-lluvias-en-pamplona' },
+  { id: 16, label: 'Universidad de Pamplona — Curvas IDF para el sector Los Alpes (métodos de Díaz-Granados y Silva), repositorio CORE', url: 'https://core.ac.uk/download/230759615.pdf' },
 ]
 
 function Ref({ ids }: { ids: number[] }) {
@@ -98,6 +103,8 @@ export default function ContextPage({ onStart }: { onStart: (page: 'panel' | 'ci
           <p><b>Cuenca.</b> El río Pamplonita pertenece a la gran cuenca del Catatumbo y a la cuenca mayor del río Zulia; su cuenca está ordenada por el POMCA que adoptó Corponor<Ref ids={[5, 7]} />. Pamplona está en la cabecera: el río nace en el municipio y atraviesa la ciudad antes de llegar a los demás centros urbanos de la cuenca.</p>
           <p><b>Agua para la región.</b> La vertiente del Pamplonita alimenta los acueductos de Pamplona, Pamplonita, Herrán, Chinácota, Bochalema, Los Patios, Villa del Rosario y Cúcuta<Ref ids={[8]} />: lo que se decide en la cabecera repercute aguas abajo.</p>
           <p><b>Lluvia.</b> El régimen es bimodal, controlado por el paso de la Zona de Convergencia Intertropical: llueve más en abril-mayo y en octubre-noviembre<Ref ids={[6]} />. En la cuenca la lluvia anual va de unos 900 mm en el valle seco a unos 2700 mm en el norte<Ref ids={[5]} />. Para Pamplona, el reanálisis da cerca de 1180 mm/año<Ref ids={[12]} />. Sirve como contexto, pero suaviza los aguaceros convectivos cortos que son justamente los que generan las crecientes urbanas.</p>
+          <p><b>Lluvia medida en la ciudad.</b> La estación automática Universidad de Pamplona del IDEAM registra la lluvia cada 10 minutos desde 2011<Ref ids={[13]} />. La plataforma descargó esa serie y la de seis estaciones vecinas y les aplicó un control de calidad: se descartan días con el sensor atascado, como diciembre de 2012 y enero de 2013. En sus cinco años completos (2016-2020) promedia unos 850 mm/año, con el mismo régimen bimodal y el máximo en noviembre. Con esos años calcula la climatología, los aguaceros más fuertes y una IDF indicativa (abajo y en <i>Precipitación</i>). Un estudio de la Universidad de Pamplona construyó curvas IDF para el sector Los Alpes<Ref ids={[16]} />.</p>
+          <p><b>Crecientes recientes.</b> En julio de 2026 las lluvias causaron emergencias en Cácota, Chitagá, Pamplona, Labateca y Toledo por el aumento de ríos y quebradas, según la prensa regional<Ref ids={[14]} />. La Policía también reportó un rescate por la creciente del río Pamplonita tras fuertes lluvias en Pamplona<Ref ids={[15]} />. Son reportes de prensa e institucionales, no mediciones de caudal.</p>
 
         </div>
       </section>
@@ -122,7 +129,7 @@ export default function ContextPage({ onStart }: { onStart: (page: 'panel' | 'ci
             <tr><th scope="row">Ciudad en la cabecera de la cuenca (~36 km² a la salida urbana)</th><td>Cuenca pequeña con tiempos de concentración cortos: la creciente llega en minutos, no en días.</td><td>Hidrología de evento: método racional y SCS-CN con tiempo de concentración y duración explícitos (<i>Escorrentía</i>).</td></tr>
             <tr><th scope="row">Relieve extremo: unos 1300 a 4270 m en el DEM regional de la plataforma; laderas empinadas</th><td>La pendiente gobierna hacia dónde y a qué velocidad corre el agua.</td><td>DTM IGAC de 4 m en la cabecera, direcciones D8 y delimitación de cuencas desde cualquier punto (<i>Territorio</i>).</td></tr>
             <tr><th scope="row">Casco urbano compacto: 49 % impermeable y CN medio de 84,6 en la malla de simulación</th><td>Techos y calles convierten la lluvia en escorrentía y las vías funcionan como canales hacia las quebradas El Escorial y Monteadentro.</td><td>Simulación lluvia-escorrentía sobre la ciudad real, celda a celda (<i>Ciudad 3D</i> y mapa 2D).</td></tr>
-            <tr><th scope="row">Lluvia bimodal y aguaceros convectivos; pocas estaciones con serie larga</th><td>El dato de lluvia es la mayor incertidumbre; el reanálisis no sirve para IDF.</td><td>Thiessen, isoyetas e IDW con estaciones importadas; NASA POWER solo como contexto, rotulado (<i>Precipitación</i>).</td></tr>
+            <tr><th scope="row">Lluvia bimodal y aguaceros convectivos; pocas estaciones con serie larga y completa</th><td>El dato de lluvia es la mayor incertidumbre; el reanálisis no sirve para IDF.</td><td>Eventos reales de 10 min de siete estaciones automáticas del IDEAM, con control de calidad, en Thiessen, isoyetas e IDW; IDF indicativa ajustada a la estación de la ciudad; NASA POWER solo como contexto, rotulado (<i>Precipitación</i>).</td></tr>
             <tr><th scope="row">Expansión urbana y pérdida de cobertura en la cuenca alta</th><td>Más superficie impermeable eleva el caudal pico y el volumen escurrido.</td><td>Escenarios de urbanización, impermeabilización y recuperación vegetal (<i>Escenarios</i>).</td></tr>
             <tr><th scope="row">Lo que pasa en Pamplona afecta acueductos aguas abajo</th><td>Las decisiones locales tienen efecto regional.</td><td>Resultados exportables (CSV, GeoJSON, GeoPackage, informe) para planificación y POMCA.</td></tr>
           </tbody>
@@ -136,6 +143,7 @@ export default function ContextPage({ onStart }: { onStart: (page: 'panel' | 'ci
       </div>
     </section>
 
+    <IdeamStations compact />
     <ClimateContext />
 
     <section className="card ctx-section">
