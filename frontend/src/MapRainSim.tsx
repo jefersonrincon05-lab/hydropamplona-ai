@@ -91,7 +91,7 @@ class FlowParticles {
   progress: Float32Array
   drops: Float32Array
   affine = [1, 0, 0, 0, 1, 0]
-  constructor(readonly map: L.Map, readonly grid: SimGrid, readonly geo: Affine, readonly event: RainEvent, readonly count = 2200) {
+  constructor(readonly map: L.Map, readonly grid: SimGrid, readonly geo: Affine, readonly event: RainEvent, readonly count = 3600) {
     this.canvas = document.createElement('canvas')
     this.canvas.className = 'map-rain-particles'
     map.getContainer().appendChild(this.canvas)
@@ -138,12 +138,15 @@ class FlowParticles {
   draw(sim: RunoffSim, dtReal: number, speed: number, playing: boolean) {
     const ctx = this.context, [a, b, c, d, e, f] = this.affine, g = this.event.grid
     ctx.globalCompositeOperation = 'destination-out'
-    ctx.fillStyle = 'rgba(0,0,0,0.22)'
+    ctx.fillStyle = 'rgba(0,0,0,0.14)'
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height)
     ctx.globalCompositeOperation = 'source-over'
     const ratio = window.devicePixelRatio || 1
     const simSeconds = playing ? speed * dtReal : 0
-    ctx.fillStyle = 'rgba(232, 248, 255, 0.95)'
+    // Tamaño según el zoom: nunca mayor que la celda en pantalla, para no tapar el mapa al alejarse.
+    const cellPx = Math.hypot(a, d) * g.cell_m
+    const radiusMax = Math.max(1.4 * ratio, Math.min(3.6 * ratio, cellPx * 0.45))
+    const low: number[] = [], high: number[] = []
     for (let p = 0; p < this.count; p++) {
       let i = this.cell[p]
       if (i < 0 || sim.discharge[i] < 1e-4) { this.spawn(p, sim); i = this.cell[p]; if (i < 0) continue }
@@ -163,10 +166,25 @@ class FlowParticles {
       const t = this.progress[p]
       const x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t
       const level = levelOf(sim.discharge[i])
-      const size = (1 + 1.6 * level) * ratio
-      ctx.globalAlpha = 0.35 + 0.65 * level
-      ctx.fillRect(a * x + b * y + c - size / 2, d * x + e * y + f - size / 2, size, size)
+      const radius = radiusMax * (0.6 + 0.4 * level);
+      (level > 0.6 ? high : low).push(a * x + b * y + c, d * x + e * y + f, radius)
     }
+    // Gotas redondas: halo azul oscuro y núcleo celeste, visibles sobre relieve claro u oscuro.
+    const disks = (list: number[], grow: number, color: string) => {
+      ctx.fillStyle = color
+      ctx.beginPath()
+      for (let k = 0; k < list.length; k += 3) {
+        ctx.moveTo(list[k] + list[k + 2] + grow, list[k + 1])
+        ctx.arc(list[k], list[k + 1], list[k + 2] + grow, 0, Math.PI * 2)
+      }
+      ctx.fill()
+    }
+    ctx.globalAlpha = 0.85
+    disks(low, ratio, 'rgba(8, 40, 95, 0.8)')
+    disks(high, ratio, 'rgba(8, 40, 95, 0.8)')
+    ctx.globalAlpha = 1
+    disks(low, 0, 'rgb(150, 228, 255)')
+    disks(high, 0, 'rgb(70, 175, 255)')
     ctx.globalAlpha = 1
     // Gotas de lluvia en pantalla mientras llueve (ilustrativas; densidad según la intensidad media).
     if (sim.time < sim.event.duration_min * 60) {
@@ -377,7 +395,7 @@ export function MapRainSim({ map, precipitation, duration, moisture, method, act
         <LiveHydrograph points={status.hydrograph} duration={event.duration_min} end={event.duration_min + 75} now={t / 60} />
       </div>}
       <details className="map-rain-notes"><summary>Qué se está viendo y supuestos</summary>
-        <p>Las partículas blancas viajan celda a celda por la red D8 a la velocidad TR-55 de cada celda (acelerada por el factor de velocidad elegido) y aparecen donde hay caudal; las gotas marcan que está lloviendo. Ambas son ilustrativas.</p>
+        <p>Las partículas celestes de borde oscuro viajan celda a celda por la red D8 a la velocidad TR-55 de cada celda (acelerada por el factor de velocidad elegido) y aparecen donde hay caudal; las gotas marcan que está lloviendo. Ambas son ilustrativas.</p>
         <p>El color azul es el caudal que pasa por cada celda de 8 m de la cabecera urbana: la lluvia que no se infiltra (exceso SCS-CN por tipo de cobertura) se mueve celda a celda siguiendo la pendiente (D8) con velocidades TR-55, y se concentra en calles y quebradas hasta el río. No es una mancha de inundación ni una profundidad de agua: no hay modelo hidráulico 2D.</p>
         <p>Cambian la simulación: la precipitación acumulada, la duración y la humedad previa del panel Parámetros.{method === 'rational' ? ' El método racional y su coeficiente C no se usan aquí: el reparto de lluvia en escorrentía sale de la curva número (CN) de cada cobertura.' : ' El CN no es el del panel: cada celda usa el CN de su cobertura.'}</p>
         <ul>{event.assumptions.map((item) => <li key={item}>{item}</li>)}</ul>
