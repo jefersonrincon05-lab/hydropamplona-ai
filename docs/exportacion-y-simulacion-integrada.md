@@ -227,3 +227,19 @@ npm run build --prefix frontend
 - exportación personalizada.
 
 El despliegue sigue igual: Railway construye el `Dockerfile` al fusionar en `main`, y `/api/version` informa el commit desplegado.
+
+
+## Dominio de simulación: zona completa o cabecera
+
+Ciudad 3D simula por defecto **toda la zona del gemelo** (recuadro regional de 18 × 18 km, 600 × 600 celdas de 30 m, 324 km²), no solo el casco urbano:
+
+| Dominio | Terreno | Celda | Cobertura (CN) | Uso |
+|---|---|---|---|---|
+| `zona` (por defecto) | DSM Copernicus GLO-30 reproyectado a EPSG:9377, quema de cauces municipales (5 m) y relleno priority-flood | 30 m | ESA WorldCover (textura regional) sustituida por la cobertura IGAC donde hay casco urbano | Respuesta de las laderas y cauces que drenan hacia Pamplona |
+| `cabecera` | DTM IGAC 4 m promediado a 8 m | 8 m | Cobertura IGAC urbana | Detalle del casco urbano |
+
+- API: `GET /api/simulacion/{malla|lluvia|escala}?dominio=zona|cabecera`; el bloque de exportación acepta `simulation.domain`.
+- El evento se prolonga hasta el percentil 99 del tiempo de viaje D8 (`drain_min`, unos 363 min en la zona), no 75 min fijos.
+- El paso Δt máximo escala con la celda (5 s a 8 m, 7,5 s a 30 m, con f ≤ 1): el tránsito de la zona con P = 42 mm y D = 60 min tarda unos 17 s en el servidor (3386 pasos), con un error de balance menor que 1e-12 %.
+- La red de drenaje del visor dibuja las celdas con área aportante ≥ 0,1 km² (zona) o ≥ 0,02 km² (cabecera), coloreadas con el caudal de tránsito del instante.
+- El DSM incluye vegetación y edificios: es una aproximación del terreno, no un DTM. El modelo sigue siendo hidrológico conceptual: no da profundidades ni extensión de inundación.

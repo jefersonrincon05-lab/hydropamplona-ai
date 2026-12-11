@@ -568,7 +568,18 @@ def pamplonita_catchment(umbral_km2: float | None = Query(default=None, gt=0, le
                                 "elegido para que la cuenca contenga todo el perímetro urbano.")}
 
 
-def _simulation_grid():
+SimDomain = Literal["zona", "cabecera"]
+
+
+def _simulation_grid(domain: str = "zona"):
+    """Malla de la simulación 3D: "zona" = recuadro regional de 18×18 km a 30 m; "cabecera" = casco a 8 m."""
+    if domain == "zona":
+        from .simulation import regional_simulation_grid
+        options = routing_options("municipio", True)
+        return regional_simulation_grid(str(default_dem("municipio")), str(DATA / "ciudad3d"),
+                                        options["streams_wkb"], options["burn_depth_m"])
+    if domain != "cabecera":
+        raise ValueError("Dominio de simulación no válido: use 'zona' o 'cabecera'.")
     from .simulation import simulation_grid
     options = routing_options("cabecera", True)
     return simulation_grid(str(default_dem("cabecera")), str(DATA / "ciudad3d"),
@@ -576,10 +587,10 @@ def _simulation_grid():
 
 
 @app.get("/api/simulacion/malla", include_in_schema=False)
-def simulation_mesh():
+def simulation_mesh(dominio: SimDomain = Query(default="zona")):
     """Malla binaria de la simulación (ver backend/simulation.py, grid_bytes)."""
     from .simulation import grid_bytes
-    grid = _simulation_grid()
+    grid = _simulation_grid(dominio)
     return Response(grid_bytes(grid), media_type="application/octet-stream", headers={
         "X-Filas": str(grid["rows"]), "X-Columnas": str(grid["columns"]), "Cache-Control": "public, max-age=3600",
     })
@@ -590,27 +601,31 @@ def simulation_rain(
     precipitacion_mm: float = Query(default=42, gt=0, le=500),
     duracion_min: float = Query(default=60, ge=5, le=1440),
     humedad: Literal["dry", "normal", "wet"] = Query(default="normal"),
+    dominio: SimDomain = Query(default="zona"),
 ):
     """Tabla de exceso SCS-CN por CN e intervalo para animar la escorrentía en Ciudad 3D."""
     from .simulation import rain_event
-    return rain_event(_simulation_grid(), precipitacion_mm, duracion_min, humedad)
+    return rain_event(_simulation_grid(dominio), precipitacion_mm, duracion_min, humedad)
 
 
 @lru_cache(maxsize=8)
-def _simulation_summary(precipitation_mm: float, duration_min: float, moisture: str, scale_mode: str) -> dict:
+def _simulation_summary(precipitation_mm: float, duration_min: float, moisture: str, scale_mode: str,
+                        domain: str = "zona") -> dict:
     from .simulation import rain_event, simulation_summary
-    grid = _simulation_grid()
+    grid = _simulation_grid(domain)
     return simulation_summary(grid, rain_event(grid, precipitation_mm, duration_min, moisture), scale_mode)
 
 
 def simulation_snapshot(precipitation_mm: float, duration_min: float, moisture: str = "normal",
-                        scale_mode: str = "auto") -> dict:
+                        scale_mode: str = "auto", domain: str = "zona") -> dict:
     """Resultado de la simulación 3D integrada (mismo cálculo que el visor), en caché por evento."""
     if not (0 < precipitation_mm <= 500 and 5 <= duration_min <= 1440):
         raise ValueError("La simulación 3D admite P en (0, 500] mm y D entre 5 y 1440 min.")
     if moisture not in ("dry", "normal", "wet") or scale_mode not in ("auto", "fija"):
         raise ValueError("Humedad o modo de escala no válidos.")
-    return _simulation_summary(round(precipitation_mm, 4), round(duration_min, 4), moisture, scale_mode)
+    if domain not in ("zona", "cabecera"):
+        raise ValueError("Dominio de simulación no válido: use 'zona' o 'cabecera'.")
+    return _simulation_summary(round(precipitation_mm, 4), round(duration_min, 4), moisture, scale_mode, domain)
 
 
 @app.get("/api/simulacion/escala")
@@ -619,10 +634,11 @@ def simulation_scale(
     duracion_min: float = Query(default=60, ge=5, le=1440),
     humedad: Literal["dry", "normal", "wet"] = Query(default="normal"),
     modo: Literal["auto", "fija"] = Query(default="auto"),
+    dominio: SimDomain = Query(default="zona"),
 ):
     """Escala cromática de la escorrentía del evento (mínimo, máximo y clases) para la leyenda del visor."""
     from .simulation import rain_event, runoff_scale
-    grid = _simulation_grid()
+    grid = _simulation_grid(dominio)
     return runoff_scale(grid, rain_event(grid, precipitacion_mm, duracion_min, humedad), modo)
 
 

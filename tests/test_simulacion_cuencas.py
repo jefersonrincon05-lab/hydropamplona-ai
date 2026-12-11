@@ -15,18 +15,19 @@ client = TestClient(app)
 
 @pytest.fixture(scope="module")
 def grid():
-    response = client.get("/api/simulacion/malla")
+    response = client.get("/api/simulacion/malla?dominio=cabecera")
     assert response.status_code == 200
     rows, columns = int(response.headers["X-Filas"]), int(response.headers["X-Columnas"])
     n = rows * columns
     content = response.content
-    assert len(content) == 8 * n
+    assert len(content) == 12 * n
     return {
         "rows": rows, "columns": columns,
         "downstream": np.frombuffer(content[:4 * n], "<i4"),
         "cn": np.frombuffer(content[4 * n:5 * n], "u1"),
         "velocity": np.frombuffer(content[5 * n:7 * n], "<u2") / 100,
-        "impervious": np.frombuffer(content[7 * n:], "u1"),
+        "impervious": np.frombuffer(content[7 * n:8 * n], "u1"),
+        "accumulation": np.frombuffer(content[8 * n:], "<f4"),
     }
 
 
@@ -47,7 +48,7 @@ def test_grid_is_a_valid_d8_tree_with_bounded_parameters(grid):
 
 
 def test_rain_table_reproduces_the_scientific_module(grid):
-    event = client.get("/api/simulacion/lluvia?precipitacion_mm=60&duracion_min=60").json()
+    event = client.get("/api/simulacion/lluvia?precipitacion_mm=60&duracion_min=60&dominio=cabecera").json()
     values = np.array(event["cn_values"], dtype=float)
     expected = scs_cn_depths(60.0, values)["runoff_mm"]
     assert np.allclose(event["cumulative_runoff_mm"][-1], expected, atol=1e-3)
@@ -105,7 +106,7 @@ def _routing_balance(grid, event, seconds):
 
 
 def test_cascade_routing_conserves_volume(grid):
-    event = client.get("/api/simulacion/lluvia?precipitacion_mm=40&duracion_min=15").json()
+    event = client.get("/api/simulacion/lluvia?precipitacion_mm=40&duracion_min=15&dominio=cabecera").json()
     generated, exported, transit = _routing_balance(grid, event, 600)
     assert generated > 0 and exported > 0
     assert generated == pytest.approx(exported + transit, rel=1e-6)

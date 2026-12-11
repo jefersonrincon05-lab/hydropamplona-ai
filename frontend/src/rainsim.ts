@@ -1,4 +1,5 @@
-/** Tránsito de la escorrentía por depósitos lineales en cascada sobre la red D8 de 8 m.
+/** Tránsito de la escorrentía por depósitos lineales en cascada sobre la red D8 de la malla
+ * (zona completa a 30 m o cabecera a 8 m).
  *
  * Cada celda almacena el volumen que recibe (exceso SCS-CN propio + caudal de las celdas que
  * drenan hacia ella) y entrega en cada paso la fracción f = V·Δt/L a su celda receptora, con V la
@@ -16,13 +17,15 @@ export interface RainEvent {
   cumulative_rain_mm: number[]
   cn_values: number[]
   cumulative_runoff_mm: number[][]
-  grid: { rows: number; columns: number; cell_m: number; origin_local: [number, number] }
+  grid: { rows: number; columns: number; cell_m: number; origin_local: [number, number]; drain_min?: number; dominio?: SimDomain }
   outlet_index: number
   summary: { area_km2: number; rain_volume_m3: number; runoff_volume_m3: number; runoff_coefficient: number; mean_cn: number; impervious_pct: number }
   cover_cn: { clase: number; cn: number; impermeable: boolean; descripcion: string }[]
   assumptions: string[]
   method: string
 }
+
+export type SimDomain = 'zona' | 'cabecera'
 
 export interface SimGrid {
   rows: number
@@ -31,10 +34,12 @@ export interface SimGrid {
   cn: Uint8Array
   velocity: Float32Array
   impervious: Uint8Array
+  /** Celdas aguas arriba de cada celda (incluida), para dibujar la red de drenaje. */
+  accumulation: Float32Array | null
 }
 
-export async function loadSimGrid(signal?: AbortSignal): Promise<SimGrid> {
-  const response = await fetch('/api/simulacion/malla', { signal })
+export async function loadSimGrid(domain: SimDomain = 'zona', signal?: AbortSignal): Promise<SimGrid> {
+  const response = await fetch(`/api/simulacion/malla?dominio=${domain}`, { signal })
   if (!response.ok) throw new Error(`No se pudo cargar la malla de simulación (${response.status}).`)
   const rows = Number(response.headers.get('X-Filas'))
   const columns = Number(response.headers.get('X-Columnas'))
@@ -47,7 +52,12 @@ export async function loadSimGrid(signal?: AbortSignal): Promise<SimGrid> {
   const velocity = new Float32Array(n)
   for (let i = 0; i < n; i++) velocity[i] = view.getUint16(5 * n + i * 2, true) / 100
   const impervious = new Uint8Array(buffer, 7 * n, n).slice()
-  return { rows, columns, downstream, cn, velocity, impervious }
+  let accumulation: Float32Array | null = null
+  if (buffer.byteLength >= 12 * n) {
+    accumulation = new Float32Array(n)
+    for (let i = 0; i < n; i++) accumulation[i] = view.getFloat32(8 * n + i * 4, true)
+  }
+  return { rows, columns, downstream, cn, velocity, impervious, accumulation }
 }
 
 export class RunoffSim {
@@ -92,7 +102,8 @@ export class RunoffSim {
       this.fraction[i] = 1 / residence // se multiplica por Δt abajo
     }
     this.cells = Int32Array.from(active)
-    this.dt = Math.max(0.5, Math.min(5, minResidence))
+    // Paso máximo 5 s en celdas de 8 m, proporcional al tamaño de celda; nunca mayor que el menor L/V (f ≤ 1).
+    this.dt = Math.max(0.5, Math.min(5 * cell / 8, minResidence))
     for (const i of this.cells) this.fraction[i] = Math.min(1, this.fraction[i] * this.dt)
   }
 
@@ -152,6 +163,6 @@ export class RunoffSim {
 
   /** Tiempo de simulación sugerido: duración de la lluvia más el vaciado de la red. */
   get suggestedEnd() {
-    return this.event.duration_min * 60 + 75 * 60
+    return (this.event.duration_min + (this.event.grid.drain_min ?? 75)) * 60
   }
 }

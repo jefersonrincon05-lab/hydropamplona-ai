@@ -779,7 +779,7 @@ def build_workbook(snapshot: dict, attachments: list[str] | None = None) -> byte
 
     # 14 Simulación 3D ------------------------------------------------------------------------
     w = sheet("14 Simulación 3D", "Simulación integrada de lluvia y escorrentía",
-              "Exceso SCS-CN por celda y tránsito por depósitos lineales sobre la red D8 de 8 m: el mismo cálculo del visor 3D.", 5)
+              "Exceso SCS-CN por celda y tránsito por depósitos lineales sobre la red D8 de la malla (zona 30 m o cabecera 8 m): el mismo cálculo del visor 3D.", 5)
     if simulation:
         s = simulation
         ev, summary, grid = s["evento"], s["resumen_evento"], s["malla"]

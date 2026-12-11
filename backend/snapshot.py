@@ -170,7 +170,8 @@ def build_snapshot(payload: dict, build: dict) -> dict:
     if sim_spec and ("simulacion" in selected or "intensidad" in selected):
         try:
             simulation = api.simulation_snapshot(float(sim_spec["precipitation_mm"]), float(sim_spec["duration_min"]),
-                                                 sim_spec.get("moisture", "normal"), sim_spec.get("scale_mode", "auto"))
+                                                 sim_spec.get("moisture", "normal"), sim_spec.get("scale_mode", "auto"),
+                                                 sim_spec.get("domain", "zona"))
             simulation = {**simulation, "estado_visor": sim_spec.get("viewer_state")}
         except (ValueError, KeyError, TypeError, OSError) as error:
             warnings.append(f"Simulación 3D no calculada: {error}")

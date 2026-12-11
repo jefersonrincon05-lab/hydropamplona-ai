@@ -49,7 +49,7 @@ function catchmentSpec(catchment: Catchment | null, threshold: number | null) {
 export function buildSnapshotInput(context: ExportContext, options: { modules?: string[]; files?: string[]; title?: string }) {
   const { input, rainData, simulation } = context
   const sim = simulation ?? { precipitation_mm: input.precipitation_mm, duration_min: Math.max(5, input.duration_minutes),
-    moisture: input.moisture, scale_mode: 'auto' as const, viewer_state: { 'Estado': 'no abierta en el visor; calculada en el servidor' } }
+    moisture: input.moisture, scale_mode: 'auto' as const, domain: 'zona' as const, viewer_state: { 'Estado': 'no abierta en el visor; calculada en el servidor' } }
   return {
     title: options.title || 'Memoria de cálculo hidrológico',
     data_status: context.synthetic ? 'Escenario ilustrativo con lluvia sintética' : rainData ? 'Escenario con estaciones cargadas por el usuario' : 'Escenario ilustrativo con parámetros editables',
@@ -59,7 +59,7 @@ export function buildSnapshotInput(context: ExportContext, options: { modules?: 
     scenarios: context.scenarios.map((item) => ({ name: item.scenario.name, input: item.input })),
     catchment: catchmentSpec(context.catchment, context.streamThreshold),
     simulation: { precipitation_mm: sim.precipitation_mm, duration_min: sim.duration_min, moisture: sim.moisture,
-      scale_mode: sim.scale_mode, viewer_state: sim.viewer_state },
+      scale_mode: sim.scale_mode, domain: sim.domain, viewer_state: sim.viewer_state },
     rows: context.rows.slice(0, 5000), geography: context.geography ?? null,
     modules: options.modules ?? null, files: options.files ?? null,
     images: simulation?.capture ? { ciudad3d_simulacion: simulation.capture } : null,
