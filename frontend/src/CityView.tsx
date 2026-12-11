@@ -7,7 +7,7 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
 import {
-  Box, CloudRain, Crosshair, Pause, Play, RotateCcw, Footprints, Layers, Maximize2, Mountain, MousePointerClick, Ruler, Spline, SquareDashed, Sun, Trash2, X,
+  Box, CloudRain, Crosshair, Pause, Play, RotateCcw, Layers, Maximize2, MousePointerClick, Ruler, Spline, SquareDashed, Sun, Trash2, X,
 } from 'lucide-react'
 import {
   applyAffine, buildingGeometry, formatLength, loadCity, makeHeight, niceLength, polygonArea, terrainGeometry, Z_REF,
@@ -22,7 +22,7 @@ import { classOf, cssGradient, fetchRunoffScale, formatDischarge, rampColor, sca
 
 type Mode = 'realista' | 'topografico' | 'hidrologico'
 type Tool = 'consulta' | 'distancia' | 'area' | 'perfil'
-type LayerKey = 'edificaciones' | 'arboles' | 'nombres' | 'red' | 'cuenca' | 'regional'
+type LayerKey = 'edificaciones' | 'arboles' | 'nombres' | 'cauces' | 'red' | 'cuenca' | 'regional'
 type Local = [number, number]
 
 interface Selection {
@@ -40,11 +40,11 @@ interface Engine {
   setShadows: (on: boolean) => void
   setBuildingHeights: (height: (index: number) => number) => void
   setSelection: (index: number | null, point: Local | null) => void
+  setStreams: (lines: { points: Local[]; major: boolean }[] | null) => void
   setNetwork: (segments: number[] | null, areas: number[]) => void
   setBasin: (rings: Local[][] | null, outlet: Local | null, variant?: 'local' | 'global') => void
   setMeasure: (points: Local[], closed: boolean) => void
   setView2D: (on: boolean) => void
-  setWalk: (on: boolean) => void
   flyTo: (view: keyof typeof VIEWS) => void
   northUp: () => void
   setTool: (tool: Tool) => void
@@ -74,6 +74,7 @@ const LAYER_LABELS: Record<LayerKey, string> = {
   edificaciones: 'Edificaciones (IGAC, altura estimada)',
   arboles: 'Arbolado (IGAC, símbolos)',
   nombres: 'Nombres geográficos (IGAC)',
+  cauces: 'Ríos y quebradas (IGAC)',
   red: 'Red de drenaje D8 (DTM 4 m)',
   cuenca: 'Cuenca delimitada',
   regional: 'Montañas del entorno (Copernicus 30 m)',
@@ -267,9 +268,20 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
   const fatMaterials: LineMaterial[] = []
   const trackMaterial = (material: LineMaterial) => { material.resolution.copy(resolution); fatMaterials.push(material); return material }
   let network: LineSegments2 | null = null
+  let streams: THREE.Group | null = null
+  // Durante la simulación los cauces IGAC se atenúan para que se vea el color del caudal de la red.
+  const dimStreams = () => {
+    streams?.children.forEach((child) => {
+      const material = (child as LineSegments2).material as LineMaterial
+      material.transparent = true
+      material.opacity = sim ? 0.35 : 1
+      material.needsUpdate = true
+    })
+    invalidate()
+  }
   const basins: Record<'local' | 'global', THREE.Group | null> = { local: null, global: null }
   let measure: THREE.Group | null = null
-  const layers: Record<LayerKey, boolean> = { edificaciones: true, arboles: true, nombres: true, red: false, cuenca: true, regional: true }
+  const layers: Record<LayerKey, boolean> = { edificaciones: true, arboles: true, nombres: true, cauces: true, red: false, cuenca: true, regional: true }
 
   const terrainY = (x: number, y: number) => {
     const sample = height(x, y)
@@ -296,11 +308,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
 
   let dirty = true
   let mode2d = false
-  let walking = false
   let tool: Tool = 'consulta'
-  const keys = new Set<string>()
-  let yaw = 0
-  let pitch = 0
   let flight: { from: THREE.Vector3; to: THREE.Vector3; fromTarget: THREE.Vector3; toTarget: THREE.Vector3; start: number } | null = null
   const invalidate = () => { dirty = true }
   controls.addEventListener('change', invalidate)
@@ -369,15 +377,8 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
   let downAt: [number, number] | null = null
   const onPointerDown = (event: PointerEvent) => {
     downAt = [event.clientX, event.clientY]
-    if (walking) renderer.domElement.setPointerCapture(event.pointerId)
   }
   const onPointerMove = (event: PointerEvent) => {
-    if (walking && downAt && event.buttons) {
-      yaw -= event.movementX * 0.003
-      pitch = THREE.MathUtils.clamp(pitch - event.movementY * 0.003, -1.2, 1.2)
-      invalidate()
-      return
-    }
     hover = event
   }
   const onPointerUp = (event: PointerEvent) => {
@@ -410,19 +411,11 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
     } else events.pick(null)
   }
   const onLeave = () => { hover = null; events.cursor(null, NaN, null) }
-  const onKey = (event: KeyboardEvent) => {
-    if (!walking || (event.target as HTMLElement)?.closest('input, select, textarea')) return
-    if (event.type === 'keydown') keys.add(event.key.toLowerCase())
-    else keys.delete(event.key.toLowerCase())
-    invalidate()
-  }
   let hover: PointerEvent | null = null
   renderer.domElement.addEventListener('pointerdown', onPointerDown)
   renderer.domElement.addEventListener('pointermove', onPointerMove)
   renderer.domElement.addEventListener('pointerup', onPointerUp)
   renderer.domElement.addEventListener('pointerleave', onLeave)
-  window.addEventListener('keydown', onKey)
-  window.addEventListener('keyup', onKey)
 
   // Etiquetas HTML: las más cercanas e importantes, sin solaparse.
   const pool: HTMLDivElement[] = Array.from({ length: 36 }, () => {
@@ -446,7 +439,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
         const rule = priority(name)
         labelPosition.set(name.x, (name.z - Z_REF) * exaggeration + 10, -name.y)
         const distance = labelPosition.distanceTo(camera.position)
-        if (distance > (walking ? Math.min(rule.reach, 140) : rule.reach)) continue
+        if (distance > rule.reach) continue
         labelPosition.project(camera)
         if (labelPosition.z > 1 || Math.abs(labelPosition.x) > 1.05 || Math.abs(labelPosition.y) > 1.05) continue
         candidates.push({ name, sx: (labelPosition.x + 1) / 2 * width, sy: (1 - labelPosition.y) / 2 * h, distance, weight: rule.weight, kind: rule.kind })
@@ -706,7 +699,11 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
     rainBox = THREE.MathUtils.clamp(distance * 0.9, 120, 3500)
     const fall = rainBox * 0.9 * dtReal
     const streak = rainBox * 0.025
+    // Densidad de gotas proporcional a la intensidad del evento (efecto gráfico: 100 mm/h = todas las gotas).
+    const intensity = sim ? sim.event.precipitation_mm / (sim.event.duration_min / 60) : 30
+    const visible = Math.round(RAIN * THREE.MathUtils.clamp(intensity / 100, 0.12, 1))
     for (let r = 0; r < RAIN; r++) {
+      if (r >= visible) { rainPositions.fill(-1e6, r * 6, r * 6 + 6); continue }
       rainSeed[r * 3 + 2] = (rainSeed[r * 3 + 2] + fall / rainBox) % 1
       const x = focus.x + (rainSeed[r * 3] - 0.5) * rainBox * 2
       const zz = focus.z + (rainSeed[r * 3 + 1] - 0.5) * rainBox * 2
@@ -734,23 +731,9 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       if (k >= 1) flight = null
       dirty = true
     }
-    if (walking) {
-      const speed = (keys.has('shift') ? 12 : 3.5) * dt
-      forward.set(-Math.sin(yaw), 0, -Math.cos(yaw))
-      const right = new THREE.Vector3(-forward.z, 0, forward.x)
-      if (keys.has('w') || keys.has('arrowup')) camera.position.addScaledVector(forward, speed)
-      if (keys.has('s') || keys.has('arrowdown')) camera.position.addScaledVector(forward, -speed)
-      if (keys.has('d') || keys.has('arrowright')) camera.position.addScaledVector(right, speed)
-      if (keys.has('a') || keys.has('arrowleft')) camera.position.addScaledVector(right, -speed)
-      const ground = terrainY(camera.position.x, -camera.position.z)
-      if (Number.isFinite(ground)) camera.position.y = ground + 1.7
-      camera.rotation.set(pitch, yaw, 0)
-      if (keys.size) dirty = true
-    } else {
-      if (controls.update()) dirty = true
-      const ground = terrainY(camera.position.x, -camera.position.z)
-      if (Number.isFinite(ground) && camera.position.y < ground + 4) { camera.position.y = ground + 4; dirty = true }
-    }
+    if (controls.update()) dirty = true
+    const ground = terrainY(camera.position.x, -camera.position.z)
+    if (Number.isFinite(ground) && camera.position.y < ground + 4) { camera.position.y = ground + 4; dirty = true }
     if (sim && playing) {
       // Tiempo simulado acumulado: la velocidad elegida se respeta aunque Δt supere el tiempo de un cuadro.
       // El tope de pasos por cuadro depende del número de celdas para no bloquear el navegador.
@@ -767,13 +750,13 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       moveParticles(playing ? dt : 0)
       const raining = playing && sim.time < sim.event.duration_min * 60 && style.rain
       rain.visible = raining
-      if (raining) moveRain(dt, walking ? camera.position : controls.target, walking ? 150 : camera.position.distanceTo(controls.target))
+      if (raining) moveRain(dt, controls.target, camera.position.distanceTo(controls.target))
       if (playing) dirty = true
     }
     if (!dirty) return
     dirty = false
-    const distance = walking ? 300 : camera.position.distanceTo(controls.target)
-    const focus = walking ? camera.position : controls.target
+    const distance = camera.position.distanceTo(controls.target)
+    const focus = controls.target
     const box = THREE.MathUtils.clamp(distance * 1.3, 250, 4500)
     const shadowCamera = sun.shadow.camera
     shadowCamera.left = shadowCamera.bottom = -box
@@ -845,6 +828,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       trees.visible = next.arboles
       regionalMesh.visible = next.regional
       if (network) network.visible = next.red
+      if (streams) streams.visible = next.cauces
       Object.values(basins).forEach((group) => { if (group) group.visible = next.cuenca })
       invalidate()
     },
@@ -875,6 +859,45 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
         marker.scale.setScalar(Math.max(1.5, camera.position.distanceTo(marker.position) * 0.006))
         marker.visible = Number.isFinite(y)
       }
+      invalidate()
+    },
+    setStreams(lines) {
+      setTimeout(dimStreams)
+      disposeGroup(streams)
+      streams = null
+      if (!lines) return invalidate()
+      // Cauces IGAC drapeados sobre el terreno: cada tramo se subdivide cada ~12 m para seguir el relieve.
+      const tiers: number[][] = [[], []]
+      const lift = (source: string | null) => source === 'urbano' ? 1.2 : 3
+      for (const { points, major } of lines) {
+        const out = tiers[major ? 1 : 0]
+        for (let k = 0; k < points.length - 1; k++) {
+          const [x1, y1] = points[k]
+          const [x2, y2] = points[k + 1]
+          const n = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 12))
+          let prev: [number, number, number] | null = null
+          for (let j = 0; j <= n; j++) {
+            const x = x1 + ((x2 - x1) * j) / n
+            const y = y1 + ((y2 - y1) * j) / n
+            const sample = height(x, y)
+            const point: [number, number, number] | null = Number.isFinite(sample.z) ? [x, sample.z - Z_REF + lift(sample.source), -y] : null
+            if (prev && point) out.push(...prev, ...point)
+            prev = point
+          }
+        }
+      }
+      streams = new THREE.Group()
+      tiers.forEach((positions, tier) => {
+        if (!positions.length) return
+        const geometry = new LineSegmentsGeometry()
+        geometry.setPositions(positions)
+        const material = trackMaterial(new LineMaterial({ color: new THREE.Color(tier ? '#0f5fd0' : '#2f86e6').getHex(), linewidth: tier ? 3.4 : 1.8 }))
+        const line = new LineSegments2(geometry, material)
+        line.renderOrder = 3
+        streams!.add(line)
+      })
+      streams.visible = layers.cauces
+      world.add(streams)
       invalidate()
     },
     setNetwork(segments, areas) {
@@ -961,33 +984,8 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       }
       invalidate()
     },
-    setWalk(on) {
-      if (on === walking) return
-      walking = on
-      controls.enabled = !on
-      keys.clear()
-      if (on) {
-        const target = controls.target.clone()
-        const direction = target.clone().sub(camera.position).setY(0).normalize()
-        yaw = Math.atan2(-direction.x, -direction.z)
-        pitch = 0
-        camera.position.set(target.x, target.y + 1.7, target.z)
-        camera.near = 0.3
-      } else {
-        camera.near = 0.5
-        camera.getWorldDirection(forward)
-        const target = camera.position.clone().addScaledVector(forward.setY(0).normalize(), 60)
-        target.y = terrainY(target.x, -target.z)
-        controls.target.copy(target)
-        camera.position.add(new THREE.Vector3(0, 120, 0)).addScaledVector(forward, -120)
-        controls.update()
-      }
-      camera.updateProjectionMatrix()
-      invalidate()
-    },
-    flyTo(view) { if (!walking) placeCamera(VIEWS[view], true) },
+    flyTo(view) { placeCamera(VIEWS[view], true) },
     northUp() {
-      if (walking) { yaw = 0; return invalidate() }
       const offset = camera.position.clone().sub(controls.target)
       const horizontal = Math.hypot(offset.x, offset.z)
       flight = { from: camera.position.clone(), to: controls.target.clone().add(new THREE.Vector3(0, offset.y, horizontal || 0.01)), fromTarget: controls.target.clone(), toTarget: controls.target.clone(), start: performance.now() }
@@ -997,6 +995,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       const rebuild = next?.grid !== sim?.grid || next?.event !== sim?.event
       sim = next
       simDebt = 0
+      dimStreams()
       if (!next) clearDrainage()
       else if (rebuild || !drainage.length) buildDrainage(next)
       particleCell.fill(-1)
@@ -1064,8 +1063,6 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       cancelAnimationFrame(frame)
       cancelAnimationFrame(hoverFrame)
       observer.disconnect()
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('keyup', onKey)
       controls.dispose()
       disposeGroup(network); disposeGroup(basins.local); disposeGroup(basins.global); disposeGroup(measure)
       waterTexture?.dispose()
@@ -1101,6 +1098,7 @@ export interface SharedEvent {
   precipitation_mm: number
   duration_minutes: number
   moisture: 'dry' | 'normal' | 'wet'
+  intensity_mm_h?: number
   concentration_minutes?: number
   runoff_coefficient?: number
   curve_number?: number
@@ -1139,8 +1137,7 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
   const [mode, setMode] = useState<Mode>('realista')
   const [tool, setTool] = useState<Tool>('consulta')
   const [view2d, setView2d] = useState(false)
-  const [walk, setWalk] = useState(false)
-  const [layers, setLayers] = useState<Record<LayerKey, boolean>>({ edificaciones: true, arboles: true, nombres: true, red: false, cuenca: true, regional: true })
+  const [layers, setLayers] = useState<Record<LayerKey, boolean>>({ edificaciones: true, arboles: true, nombres: true, cauces: true, red: false, cuenca: true, regional: true })
   const [layersOpen, setLayersOpen] = useState(false)
   const [exaggeration, setExaggeration] = useState(1)
   const [shadows, setShadows] = useState(true)
@@ -1165,8 +1162,11 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
   const rainMm = event.precipitation_mm
   const duration = event.duration_minutes
   const moisture = event.moisture
-  const setRainMm = (value: number) => onEventChange({ precipitation_mm: value })
-  const setDuration = (value: number) => onEventChange({ duration_minutes: value })
+  const setRainMm = (value: number) => onEventChange({ precipitation_mm: value, intensity_mm_h: Number((value / (duration / 60)).toFixed(2)) })
+  const setDuration = (value: number) => onEventChange({ duration_minutes: value, intensity_mm_h: Number((rainMm / (value / 60)).toFixed(2)) })
+  const intensity = rainMm / (duration / 60)
+  // Cambiar la intensidad conserva la duración: P = i · D (hietograma uniforme).
+  const setIntensity = (value: number) => onEventChange({ precipitation_mm: Number((value * duration / 60).toFixed(2)), intensity_mm_h: value })
   const setMoisture = (value: SharedEvent['moisture']) => onEventChange({ moisture: value })
   const [scaleMode, setScaleMode] = useState<'auto' | 'fija'>('auto')
   const [runoffScale, setRunoffScale] = useState<RunoffScale | null>(null)
@@ -1222,7 +1222,6 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
   useEffect(() => { engine.current?.setExaggeration(exaggeration) }, [exaggeration, data])
   useEffect(() => { engine.current?.setShadows(shadows) }, [shadows, data])
   useEffect(() => { engine.current?.setView2D(view2d) }, [view2d, data])
-  useEffect(() => { engine.current?.setWalk(walk) }, [walk, data])
   useEffect(() => { engine.current?.setTool(tool); setPoints([]) }, [tool, data])
   useEffect(() => {
     localStorage.setItem('hydropamplona-alturas', JSON.stringify(overrides))
@@ -1234,6 +1233,27 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
   useEffect(() => { engine.current?.setMeasure(points, tool === 'area') }, [points, tool, data])
   useEffect(() => { engine.current?.setPlayback(playing, speed) }, [playing, speed, data])
   useEffect(() => { engine.current?.setRunoffStyle({ ...style, scale: runoffScale }) }, [style, runoffScale, data])
+
+  // Cauces IGAC: hidrografía municipal 1:25 000 y drenaje de la cabecera 1:1000, en coordenadas locales.
+  useEffect(() => {
+    if (!data || !engine.current) return
+    const controller = new AbortController()
+    const transform = data.manifest.geo_to_local
+    type Feature = { geometry: { type: string; coordinates: unknown }; properties: Record<string, unknown> }
+    const toLines = (features: Feature[], majorOf: (feature: Feature) => boolean) => features.flatMap((feature) => {
+      const parts = feature.geometry.type === 'LineString' ? [feature.geometry.coordinates as [number, number][]]
+        : feature.geometry.type === 'MultiLineString' ? feature.geometry.coordinates as [number, number][][] : []
+      return parts.map((part) => ({ points: part.map(([lon, lat]) => applyAffine(transform, lon, lat)), major: majorOf(feature) }))
+    })
+    Promise.all(['/data/pamplona-hidrografia.geojson', '/data/pamplona-drenaje-cabecera.geojson'].map((url) =>
+      fetch(url, { signal: controller.signal }).then((response) => response.ok ? response.json() : { features: [] })))
+      .then(([municipal, urban]) => engine.current?.setStreams([
+        ...toLines(municipal.features, (feature) => /^(Río|Rio)\b/i.test(String(feature.properties.nombre ?? ''))),
+        ...toLines(urban.features, () => false),
+      ]))
+      .catch(() => { if (!controller.signal.aborted) engine.current?.setStreams(null) })
+    return () => controller.abort()
+  }, [data])
 
   // Red D8 del DTM de la cabecera (API existente), al activar la capa o el modo hidrológico.
   useEffect(() => {
@@ -1402,7 +1422,7 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
       domain: simDomain,
       viewer_state: {
         'Dominio': `${SIM_DOMAINS[simDomain].label} (${SIM_DOMAINS[simDomain].detail})`,
-        'Vista': MODE_LABEL[mode], 'Perspectiva': view2d ? '2D cenital' : '3D', 'Navegación': walk ? 'Peatón' : 'Aérea',
+        'Vista': MODE_LABEL[mode], 'Perspectiva': view2d ? '2D cenital' : '3D',
         'Capas de escorrentía': [style.cells && 'celdas', style.network && 'red de drenaje', style.trails && 'trayectorias', style.particles && 'partículas', style.rain && 'lluvia'].filter(Boolean).join(', ') || 'ninguna',
         'Transparencia': `${Math.round(style.opacity * 100)} %`, 'Grosor de línea': `${style.width} px`,
         'Instante': `${(simTime / 60).toFixed(1)} min`, 'Estado': phase,
@@ -1410,7 +1430,7 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
     })
   // Solo se informa al cambiar el estado visible, no en cada tic.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [simEvent, scaleMode, mode, view2d, walk, style, phase])
+  }, [simEvent, scaleMode, mode, view2d, style, phase])
 
   function captureForReport() {
     const image = engine.current?.capture()
@@ -1485,11 +1505,7 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
       </div>
       <div className="city-segment">
         <button type="button" className={!view2d ? 'active' : ''} aria-pressed={!view2d} onClick={() => setView2d(false)} title="Vista en perspectiva"><Box size={15} />3D</button>
-        <button type="button" className={view2d ? 'active' : ''} aria-pressed={view2d} onClick={() => { setWalk(false); setView2d(true) }} title="Vista cenital"><SquareDashed size={15} />2D</button>
-      </div>
-      <div className="city-segment">
-        <button type="button" className={!walk ? 'active' : ''} aria-pressed={!walk} onClick={() => setWalk(false)} title="Navegación aérea"><Mountain size={15} />Aérea</button>
-        <button type="button" className={walk ? 'active' : ''} aria-pressed={walk} onClick={() => { setView2d(false); setWalk(true) }} title="Recorrido a nivel de calle (W A S D, arrastre para mirar)"><Footprints size={15} />Peatón</button>
+        <button type="button" className={view2d ? 'active' : ''} aria-pressed={view2d} onClick={() => setView2d(true)} title="Vista cenital"><SquareDashed size={15} />2D</button>
       </div>
       <div className="city-segment" aria-label="Herramienta">
         <button type="button" className={tool === 'consulta' ? 'active' : ''} aria-pressed={tool === 'consulta'} onClick={() => setTool('consulta')} title="Consultar edificaciones y terreno"><MousePointerClick size={15} /></button>
@@ -1497,7 +1513,7 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
         <button type="button" className={tool === 'area' ? 'active' : ''} aria-pressed={tool === 'area'} onClick={() => setTool('area')} title="Medir área"><SquareDashed size={15} /></button>
         <button type="button" className={tool === 'perfil' ? 'active' : ''} aria-pressed={tool === 'perfil'} onClick={() => setTool('perfil')} title="Perfil longitudinal o transversal"><Spline size={15} /></button>
       </div>
-      <select aria-label="Vista predefinida" value={view} onChange={(event) => { const next = event.target.value as keyof typeof VIEWS; setView(next); setWalk(false); engine.current?.flyTo(next) }}>
+      <select aria-label="Vista predefinida" value={view} onChange={(event) => { const next = event.target.value as keyof typeof VIEWS; setView(next); engine.current?.flyTo(next) }}>
         {(Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map((key) => <option key={key} value={key}>{VIEWS[key].label}</option>)}
       </select>
       <button type="button" className="city-icon" onClick={() => engine.current?.flyTo(view)} title="Volver a la vista seleccionada"><Crosshair size={16} /></button>
@@ -1515,6 +1531,9 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
         </div>
         <p className="city-note">{SIM_DOMAINS[domain].detail}. {domain === 'zona' ? 'Toda la zona del gemelo, montañas incluidas: el DSM incluye vegetación y edificios, y el tránsito dura hasta drenar los cauces largos.' : 'Más detalle en el casco urbano; las laderas fuera del DTM no aportan.'}</p>
       </div>
+      <NumericField id="sim-i" label="Intensidad de la lluvia i" unit="mm/h" value={Number(intensity.toFixed(2))} min={0} positive max={500} step={1} slider sliderMax={150}
+        onChange={setIntensity} presets={[5, 15, 30, 60, 100].map((value) => ({ label: `${value}`, value }))}
+        hint="Al cambiar i se conserva la duración D y se recalcula P = i · D. Las gotas del visor se hacen más densas con la intensidad." />
       <NumericField id="sim-p" label="Precipitación total del evento P" unit="mm" value={rainMm} min={0} positive max={500} step={1} slider sliderMax={150}
         onChange={setRainMm} presets={[10, 25, 42, 60, 100].map((value) => ({ label: `${value}`, value }))} />
       <NumericField id="sim-d" label="Duración D" unit="min" value={duration} min={5} max={1440} step={5} slider sliderMax={360}
@@ -1524,7 +1543,7 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
           {(['dry', 'normal', 'wet'] as const).map((value) => <button type="button" key={value} className={moisture === value ? 'selected' : ''} aria-pressed={moisture === value} onClick={() => setMoisture(value)}>{value === 'dry' ? 'Seca · I' : value === 'normal' ? 'Normal · II' : 'Húmeda · III'}</button>)}
         </div>
       </div>
-      <p className="city-note">Intensidad media i = P/D = {decimals.format(rainMm / (duration / 60))} mm/h (hietograma uniforme). Para diseño use la curva IDF de la estación representativa y el período de retorno exigido por la Resolución 0330 de 2017.</p>
+      <p className="city-note">i = P/D = {decimals.format(intensity)} mm/h, constante durante D (hietograma uniforme). Para diseño use la curva IDF de la estación representativa y el período de retorno exigido por la Resolución 0330 de 2017.</p>
       <div className="city-actions">
         <button type="button" onClick={() => void startSimulation()} disabled={!!simBusy && !simBusy.startsWith('No') && !simBusy.startsWith('Captura')}><CloudRain size={14} /> {simEvent ? 'Iniciar de nuevo' : 'Iniciar'}</button>
         {simEvent && <button type="button" onClick={() => setPlaying(!playing)} disabled={phase === 'terminado'}>{playing ? <><Pause size={14} /> Pausar</> : <><Play size={14} /> Reanudar</>}</button>}
@@ -1533,7 +1552,8 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
         <label className="city-inline">Velocidad <select value={speed} onChange={(change) => setSpeed(Number(change.target.value))}>{[30, 60, 120, 300, 600, 1200].map((value) => <option key={value} value={value}>×{value}</option>)}</select></label>
       </div>
       {simEvent && (simEvent.precipitation_mm !== rainMm || simEvent.duration_min !== duration || simEvent.moisture !== moisture) &&
-        <p className="city-note">El escenario cambió: pulse «Iniciar de nuevo» para simular P = {rainMm} mm y D = {duration} min.</p>}
+        <div className="city-note city-changed">La lluvia cambió (i = {decimals.format(intensity)} mm/h, P = {decimals.format(rainMm)} mm, D = {duration} min).
+          <button type="button" onClick={() => void startSimulation()}><CloudRain size={13} /> Aplicar y reiniciar la simulación</button></div>}
       {simEvent && simDomain !== domain && <p className="city-note">Eligió «{SIM_DOMAINS[domain].label}»: pulse «Iniciar de nuevo» para simular esa área.</p>}
       {simBusy && <p className="city-note">{simBusy}</p>}
       <details className="city-assumptions" open={!!simEvent}><summary>Capas y escala de color</summary>
@@ -1585,7 +1605,7 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
           <div className="city-ramp-labels"><span>{numbers.format(data.manifest.urban_terrain.min_m)} m</span><span>2800 m</span></div>
           <p>Curvas cada 5 m (gruesas cada 25 m) en la cabecera; cada 25 m en el entorno. Cotas IGAC sin datum vertical declarado.</p></>}
         {mode === 'hidrologico' && <><ul>{NETWORK_CLASSES.map((item) => <li key={item.label}><i className="line" style={{ background: item.color }} />Área drenada {item.label}</li>)}
-          <li><i style={{ background: '#1452b8' }} />Cuerpos de agua y cauces IGAC</li><li><i className="line" style={{ background: '#ff7a1a' }} />Cuenca delimitada</li></ul>
+          <li><i className="line" style={{ background: '#0f5fd0' }} />Ríos y quebradas IGAC (1:25 000; drenaje 1:1000 en la cabecera)</li><li><i style={{ background: '#1452b8' }} />Cuerpos de agua y cauces IGAC</li><li><i className="line" style={{ background: '#ff7a1a' }} />Cuenca delimitada</li></ul>
           <p>Red D8 de área contribuyente topográfica sobre el DTM acondicionado. No es un modelo hidráulico ni muestra inundación.</p>
           </>}
         {simEvent && runoffScale && <RunoffLegend scale={runoffScale} hover={hover} />}
@@ -1644,7 +1664,6 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
     <button type="button" className="city-compass" onClick={() => engine.current?.northUp()} title="Orientar al norte" aria-label="Orientar al norte">
       <span style={{ transform: `rotate(${-heading}deg)` }}><b>N</b><i /></span>
     </button>
-    {walk && <div className="city-walk-hint">Peatón: W A S D o flechas para caminar · Mayús para correr · arrastre para mirar · ojo a 1,7 m</div>}
 
     <footer className="city-status">
       <div className="city-scale"><i style={{ width: `${scaleLength / scale}px` }} /><span>{formatLength(scaleLength)}</span></div>
