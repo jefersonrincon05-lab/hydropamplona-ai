@@ -142,7 +142,7 @@ def build_package(snapshot: dict, payload: dict) -> bytes:
                 "Hidrograma en la salida de la simulación 3D")
     if simulation and ("csv" in wanted or "tif" in wanted):
         from . import app as api
-        spatial = intensity_files(simulation, api._simulation_grid())
+        spatial = intensity_files(simulation, api._simulation_grid(simulation.get("malla", {}).get("dominio", "zona")))
         if "csv" in wanted:
             add("espacial/intensidad-escorrentia.csv", spatial["intensidad-escorrentia.csv"],
                 "Caudal pico y clase de intensidad de cada celda activa (EPSG:9377)")

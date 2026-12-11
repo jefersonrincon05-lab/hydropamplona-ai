@@ -244,9 +244,9 @@ export function MapRainSim({ map, precipitation, duration, moisture, method, act
           const manifest = await fetch('/data/ciudad3d/manifest.json', { signal: controller.signal }).then((r) => r.json())
           geo.current = manifest.local_to_geo as Affine
         }
-        grid.current ??= await loadSimGrid(controller.signal)
+        grid.current ??= await loadSimGrid('cabecera', controller.signal)
         setBusy('Calculando el exceso de lluvia (SCS-CN)…')
-        const parameters = new URLSearchParams({ precipitacion_mm: String(rainMm), duracion_min: String(durationMin), humedad: moisture })
+        const parameters = new URLSearchParams({ precipitacion_mm: String(rainMm), duracion_min: String(durationMin), humedad: moisture, dominio: 'cabecera' })
         const response = await fetch(`/api/simulacion/lluvia?${parameters}`, { signal: controller.signal })
         const body = await response.json()
         if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `Código ${response.status}`)

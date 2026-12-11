@@ -17,7 +17,7 @@ import type { Catchment } from './SpatialAnalysis'
 import type { Basin, TerrainResult } from './types'
 import type { VersionInfo } from './version'
 import { NumericField } from './fields'
-import { loadSimGrid, RunoffSim, type RainEvent, type SimGrid } from './rainsim'
+import { loadSimGrid, RunoffSim, type RainEvent, type SimDomain, type SimGrid } from './rainsim'
 import { classOf, cssGradient, fetchRunoffScale, formatDischarge, rampColor, scalePosition, type RunoffScale } from './runoffScale'
 
 type Mode = 'realista' | 'topografico' | 'hidrologico'
@@ -65,9 +65,10 @@ export interface RunoffStyle {
   trails: boolean
   particles: boolean
   rain: boolean
+  network: boolean
 }
 
-const DEFAULT_STYLE: RunoffStyle = { scale: null, opacity: 0.85, width: 2.2, cells: true, trails: true, particles: true, rain: true }
+const DEFAULT_STYLE: RunoffStyle = { scale: null, opacity: 0.85, width: 2.2, cells: true, trails: true, particles: true, rain: true, network: true }
 
 const LAYER_LABELS: Record<LayerKey, string> = {
   edificaciones: 'Edificaciones (IGAC, altura estimada)',
@@ -86,6 +87,12 @@ const VIEWS = {
   universidad: { label: 'Universidad de Pamplona', target: [-30, 1700], distance: 900, polar: 55, azimuth: 190 },
   valle: { label: 'Entorno montañoso', target: [0, 0], distance: 15000, polar: 58, azimuth: 205 },
 } as const
+
+/** Dominios de la simulación: la zona completa del gemelo (recuadro regional) o solo la cabecera. */
+const SIM_DOMAINS: Record<SimDomain, { label: string; detail: string; networkKm2: number; majorKm2: number; lift: number }> = {
+  zona: { label: 'Zona completa', detail: '18 × 18 km · celdas de 30 m (DSM Copernicus)', networkKm2: 0.1, majorKm2: 5, lift: 2.5 },
+  cabecera: { label: 'Cabecera urbana', detail: 'casco urbano · celdas de 8 m (DTM IGAC)', networkKm2: 0.02, majorKm2: 0.5, lift: 0.8 },
+}
 
 const MODE_LABEL: Record<Mode, string> = { realista: 'Realista', topografico: 'Topográfico', hidrologico: 'Hidrológico' }
 const SUN = new THREE.Vector3(-0.55, 0.78, -0.3).normalize()
@@ -107,7 +114,6 @@ function terrainMaterial(map: THREE.Texture, uniforms: Record<string, THREE.IUni
     material.polygonOffsetUnits = 2
   }
   const local: Record<string, THREE.IUniform> = { uInterval: { value: interval } }
-  if (regional) local.uWaterOn = { value: 0 }
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, local)
     shader.vertexShader = shader.vertexShader
@@ -471,6 +477,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
   let waterTexture: THREE.DataTexture | null = null
   let waterPixels: Uint8Array | null = null
   let simTickAt = 0
+  let simDebt = 0
   let style: RunoffStyle = DEFAULT_STYLE
   const PARTICLES = 7000
   const particleCell = new Int32Array(PARTICLES).fill(-1)
@@ -502,6 +509,75 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
   world.add(trails)
   const trailStart = (trailGeometry.attributes.instanceStart as THREE.InterleavedBufferAttribute).data as THREE.InstancedInterleavedBuffer
   const trailColorStart = (trailGeometry.attributes.instanceColorStart as THREE.InterleavedBufferAttribute).data as THREE.InstancedInterleavedBuffer
+  // Red de drenaje D8 de la malla de simulación (celdas con área aportante ≥ umbral), coloreada con el caudal
+  // de tránsito de cada tramo, como la red del relieve 3D. Dos grosores: tramos menores y cauces principales.
+  const drainageMaterials = [0.75, 1.9].map((factor) => {
+    const material = trackMaterial(new LineMaterial({ vertexColors: true, linewidth: 2.2 * factor, transparent: true, opacity: 0.95, depthWrite: false }))
+    return { material, factor }
+  })
+  let drainage: { line: LineSegments2; cells: Int32Array; colors: Float32Array; colorBuffer: THREE.InstancedInterleavedBuffer }[] = []
+  const DRAINAGE_BASE: [number, number, number] = [0.66, 0.78, 0.86]
+  const clearDrainage = () => {
+    for (const part of drainage) { world.remove(part.line); part.line.geometry.dispose() }
+    drainage = []
+  }
+  const buildDrainage = (next: RunoffSim) => {
+    clearDrainage()
+    const { accumulation, downstream, cn } = next.grid
+    const g = next.event.grid
+    if (!accumulation) return
+    const domain = SIM_DOMAINS[g.dominio ?? 'cabecera']
+    const cellArea = g.cell_m * g.cell_m / 1e6
+    const minor = domain.networkKm2 / cellArea
+    const major = domain.majorKm2 / cellArea
+    const center = (index: number): Local => {
+      const row = Math.floor(index / g.columns)
+      return [g.origin_local[0] + (index - row * g.columns + 0.5) * g.cell_m, g.origin_local[1] - (row + 0.5) * g.cell_m]
+    }
+    const tiers: number[][] = [[], []]
+    for (let i = 0; i < cn.length; i++) {
+      if (!cn[i] || accumulation[i] < minor || downstream[i] < 0 || !cn[downstream[i]]) continue
+      tiers[accumulation[i] >= major ? 1 : 0].push(i)
+    }
+    tiers.forEach((list, tier) => {
+      if (!list.length) return
+      const positions = new Float32Array(list.length * 6)
+      list.forEach((i, k) => {
+        const [x1, y1] = center(i)
+        const [x2, y2] = center(downstream[i])
+        const z1 = height(x1, y1).z
+        const z2 = height(x2, y2).z
+        if (!Number.isFinite(z1) || !Number.isFinite(z2)) { positions.fill(-1e6, k * 6, k * 6 + 6); return }
+        positions.set([x1, z1 - Z_REF + domain.lift, -y1, x2, z2 - Z_REF + domain.lift, -y2], k * 6)
+      })
+      const colors = new Float32Array(list.length * 6)
+      const geometry = new LineSegmentsGeometry()
+      geometry.setPositions(positions)
+      geometry.setColors(colors)
+      const line = new LineSegments2(geometry, drainageMaterials[tier].material)
+      line.frustumCulled = false
+      line.renderOrder = 2
+      line.visible = style.network
+      world.add(line)
+      const colorBuffer = (geometry.attributes.instanceColorStart as THREE.InterleavedBufferAttribute).data as THREE.InstancedInterleavedBuffer
+      drainage.push({ line, cells: Int32Array.from(list), colors, colorBuffer })
+    })
+  }
+  const paintDrainage = () => {
+    if (!sim || !drainage.length) return
+    const scale = style.scale ?? { minimo: 1e-4, maximo: 1 }
+    for (const part of drainage) {
+      part.line.visible = style.network
+      if (!style.network) continue
+      for (let k = 0; k < part.cells.length; k++) {
+        const level = scalePosition(sim.discharge[part.cells[k]], scale)
+        const color = level < 0 ? DRAINAGE_BASE : rampColor(level, rgb)
+        for (let c = 0; c < 3; c++) part.colors[k * 6 + c] = part.colors[k * 6 + 3 + c] = color[c]
+      }
+      part.colorBuffer.array.set(part.colors)
+      part.colorBuffer.needsUpdate = true
+    }
+  }
   const rgb: [number, number, number] = [0, 0, 0]
   const colorFor = (q: number) => {
     if (!style.scale) return rampColor(0.5, rgb)
@@ -542,6 +618,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       waterPixels[o + 3] = Math.min(1, (0.3 + 0.7 * level) * style.opacity) * 255
     }
     waterTexture.needsUpdate = true
+    paintDrainage()
   }
   const spawnParticle = (p: number) => {
     if (!sim) return
@@ -675,8 +752,13 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       if (Number.isFinite(ground) && camera.position.y < ground + 4) { camera.position.y = ground + 4; dirty = true }
     }
     if (sim && playing) {
-      const steps = Math.min(80, Math.max(1, Math.round((playbackSpeed * dt) / sim.dt)))
-      sim.step(steps)
+      // Tiempo simulado acumulado: la velocidad elegida se respeta aunque Δt supere el tiempo de un cuadro.
+      // El tope de pasos por cuadro depende del número de celdas para no bloquear el navegador.
+      simDebt += playbackSpeed * dt
+      const budget = Math.max(2, Math.min(80, Math.floor(2.5e6 / sim.grid.cn.length)))
+      const steps = Math.min(budget, Math.floor(simDebt / sim.dt))
+      simDebt = steps === budget ? 0 : simDebt - steps * sim.dt
+      if (steps > 0) sim.step(steps)
       paintWater()
       dirty = true
       if (now - simTickAt > 150) { simTickAt = now; events.simTick(sim) }
@@ -912,7 +994,11 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       invalidate()
     },
     setSimulation(next) {
+      const rebuild = next?.grid !== sim?.grid || next?.event !== sim?.event
       sim = next
+      simDebt = 0
+      if (!next) clearDrainage()
+      else if (rebuild || !drainage.length) buildDrainage(next)
       particleCell.fill(-1)
       particlePositions.fill(-1e6)
       particleGeometry.attributes.position.needsUpdate = true
@@ -951,6 +1037,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       particleMaterial.size = Math.max(1.5, next.width * 1.4)
       trailMaterial.opacity = next.opacity
       trailMaterial.linewidth = next.width
+      for (const { material, factor } of drainageMaterials) material.linewidth = Math.max(1, next.width * factor)
       particles.visible = !!sim && next.particles
       trails.visible = !!sim && next.trails
       if (!next.rain) rain.visible = false
@@ -1025,6 +1112,7 @@ export interface SimulationExport {
   duration_min: number
   moisture: string
   scale_mode: 'auto' | 'fija'
+  domain: SimDomain
   viewer_state: Record<string, string>
   capture?: string
 }
@@ -1088,7 +1176,8 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
   const [simBusy, setSimBusy] = useState('')
   const [simEvent, setSimEvent] = useState<RainEvent | null>(null)
   const [simStatus, setSimStatus] = useState<{ time: number; rain: number; outlet: number; peak: number; generated: number; exported: number; transit: number; hydrograph: [number, number][] } | null>(null)
-  const simGrid = useRef<SimGrid | null>(null)
+  const simGrid = useRef<Partial<Record<SimDomain, SimGrid>>>({})
+  const [domain, setDomain] = useState<SimDomain>('zona')
   const simRef = useRef<RunoffSim | null>(null)
   const [globalBasin, setGlobalBasin] = useState<{ state: string; area_km2?: number; basin?: Basin; note?: string; license?: string } | null>(null)
 
@@ -1205,26 +1294,28 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
   }
 
   async function startSimulation() {
-    setSimBusy('Preparando la malla D8 de 8 m y las coberturas…')
+    setSimBusy(domain === 'zona' ? 'Preparando la malla D8 de la zona completa (600 × 600 celdas de 30 m)…' : 'Preparando la malla D8 de 8 m de la cabecera…')
     try {
-      simGrid.current ??= await loadSimGrid()
+      const grid = simGrid.current[domain] ?? await loadSimGrid(domain)
+      simGrid.current[domain] = grid
       setSimBusy('Calculando el exceso SCS-CN…')
-      const parameters = new URLSearchParams({ precipitacion_mm: String(rainMm), duracion_min: String(duration), humedad: moisture })
+      const parameters = new URLSearchParams({ precipitacion_mm: String(rainMm), duracion_min: String(duration), humedad: moisture, dominio: domain })
       const [response, scaleForEvent] = await Promise.all([
         fetch(`/api/simulacion/lluvia?${parameters}`),
-        fetchRunoffScale(rainMm, duration, moisture, scaleMode),
+        fetchRunoffScale(rainMm, duration, moisture, scaleMode, domain),
       ])
       const body = await response.json()
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `Código ${response.status}`)
       // La escala se fija al inicio y no cambia durante el evento.
       setRunoffScale(scaleForEvent)
-      const sim = new RunoffSim(simGrid.current, body as RainEvent)
+      const sim = new RunoffSim(grid, body as RainEvent)
       simRef.current = sim
       setSimEvent(body as RainEvent)
       setSimStatus(null)
       engine.current?.setSimulation(sim)
       setMode('hidrologico')
-      setLayers((current) => ({ ...current, red: false }))
+      setLayers((current) => ({ ...current, red: false, regional: true }))
+      if (domain === 'zona') engine.current?.flyTo('valle')
       setPlaying(true)
       setSimBusy('')
     } catch (reason) { setSimBusy(`No se pudo simular: ${(reason as Error).message}`) }
@@ -1254,7 +1345,7 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
   async function changeScaleMode(next: 'auto' | 'fija') {
     setScaleMode(next)
     if (!simEvent) return
-    try { setRunoffScale(await fetchRunoffScale(simEvent.precipitation_mm, simEvent.duration_min, simEvent.moisture, next)) }
+    try { setRunoffScale(await fetchRunoffScale(simEvent.precipitation_mm, simEvent.duration_min, simEvent.moisture, next, simEvent.grid.dominio ?? 'cabecera')) }
     catch (reason) { setSimBusy(`No se pudo calcular la escala: ${(reason as Error).message}`) }
   }
 
@@ -1284,9 +1375,12 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
   }
 
   const simTime = simStatus?.time ?? 0
-  const phase: SimPhase = !simEvent ? 'sin iniciar' : simTime >= simEvent.duration_min * 60 + 75 * 60 ? 'terminado'
+  // Fin del evento: lluvia más el vaciado de la red (percentil 99 del tiempo de viaje D8 de la malla).
+  const simEndMin = simEvent ? Math.ceil(simEvent.duration_min + (simEvent.grid.drain_min ?? 75)) : 0
+  const simDomain: SimDomain = simEvent?.grid.dominio ?? domain
+  const phase: SimPhase = !simEvent ? 'sin iniciar' : simTime >= simEndMin * 60 ? 'terminado'
     : !playing ? 'en pausa' : simTime < simEvent.duration_min * 60 ? 'lloviendo' : 'vaciado de la red'
-  // Valor de la escorrentía bajo el cursor (celda de 8 m de la malla de simulación).
+  // Valor de la escorrentía bajo el cursor (celda de la malla de simulación: 30 m en la zona, 8 m en la cabecera).
   const hover = useMemo(() => {
     const sim = simRef.current
     if (!cursor || !sim || !simEvent) return null
@@ -1305,9 +1399,11 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
     if (!simEvent) return  // al volver a la vista no se borra el evento ya enviado a la exportación
     onSimulation({
       precipitation_mm: simEvent.precipitation_mm, duration_min: simEvent.duration_min, moisture: simEvent.moisture, scale_mode: scaleMode,
+      domain: simDomain,
       viewer_state: {
+        'Dominio': `${SIM_DOMAINS[simDomain].label} (${SIM_DOMAINS[simDomain].detail})`,
         'Vista': MODE_LABEL[mode], 'Perspectiva': view2d ? '2D cenital' : '3D', 'Navegación': walk ? 'Peatón' : 'Aérea',
-        'Capas de escorrentía': [style.cells && 'celdas', style.trails && 'trayectorias', style.particles && 'partículas', style.rain && 'lluvia'].filter(Boolean).join(', ') || 'ninguna',
+        'Capas de escorrentía': [style.cells && 'celdas', style.network && 'red de drenaje', style.trails && 'trayectorias', style.particles && 'partículas', style.rain && 'lluvia'].filter(Boolean).join(', ') || 'ninguna',
         'Transparencia': `${Math.round(style.opacity * 100)} %`, 'Grosor de línea': `${style.width} px`,
         'Instante': `${(simTime / 60).toFixed(1)} min`, 'Estado': phase,
       },
@@ -1321,7 +1417,8 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
     if (!image || !simEvent) return
     onSimulation({
       precipitation_mm: simEvent.precipitation_mm, duration_min: simEvent.duration_min, moisture: simEvent.moisture, scale_mode: scaleMode,
-      viewer_state: { 'Vista': MODE_LABEL[mode], 'Instante': `${(simTime / 60).toFixed(1)} min`, 'Estado': phase }, capture: image,
+      domain: simDomain,
+      viewer_state: { 'Dominio': SIM_DOMAINS[simDomain].label, 'Vista': MODE_LABEL[mode], 'Instante': `${(simTime / 60).toFixed(1)} min`, 'Estado': phase }, capture: image,
     })
     setSimBusy('Captura del visor guardada para el informe PDF y el paquete ZIP.')
   }
@@ -1412,6 +1509,12 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
     {simOpen && <div className="city-card city-sim">
       <div className="city-card-head"><b>Simulación integrada de lluvia y escorrentía</b><button type="button" className="city-icon" onClick={() => setSimOpen(false)} aria-label="Cerrar simulación"><X size={14} /></button></div>
       <p className="city-note">Evento compartido con el escenario de la plataforma: cambiar P, D o la humedad aquí actualiza los cálculos de escorrentía, el hidrograma y las exportaciones.</p>
+      <div className="nf"><div className="nf-head"><label>Área simulada</label></div>
+        <div className="segmented" role="group" aria-label="Área simulada">
+          {(Object.keys(SIM_DOMAINS) as SimDomain[]).map((key) => <button type="button" key={key} className={domain === key ? 'selected' : ''} aria-pressed={domain === key} onClick={() => setDomain(key)} title={SIM_DOMAINS[key].detail}>{SIM_DOMAINS[key].label}</button>)}
+        </div>
+        <p className="city-note">{SIM_DOMAINS[domain].detail}. {domain === 'zona' ? 'Toda la zona del gemelo, montañas incluidas: el DSM incluye vegetación y edificios, y el tránsito dura hasta drenar los cauces largos.' : 'Más detalle en el casco urbano; las laderas fuera del DTM no aportan.'}</p>
+      </div>
       <NumericField id="sim-p" label="Precipitación total del evento P" unit="mm" value={rainMm} min={0} positive max={500} step={1} slider sliderMax={150}
         onChange={setRainMm} presets={[10, 25, 42, 60, 100].map((value) => ({ label: `${value}`, value }))} />
       <NumericField id="sim-d" label="Duración D" unit="min" value={duration} min={5} max={1440} step={5} slider sliderMax={360}
@@ -1427,14 +1530,15 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
         {simEvent && <button type="button" onClick={() => setPlaying(!playing)} disabled={phase === 'terminado'}>{playing ? <><Pause size={14} /> Pausar</> : <><Play size={14} /> Reanudar</>}</button>}
         {simEvent && <button type="button" className="secondary" onClick={restartSimulation}><RotateCcw size={14} /> Reiniciar</button>}
         {simEvent && <button type="button" className="secondary" onClick={resetSimulation}><X size={14} /> Quitar</button>}
-        <label className="city-inline">Velocidad <select value={speed} onChange={(change) => setSpeed(Number(change.target.value))}>{[30, 60, 120, 300, 600].map((value) => <option key={value} value={value}>×{value}</option>)}</select></label>
+        <label className="city-inline">Velocidad <select value={speed} onChange={(change) => setSpeed(Number(change.target.value))}>{[30, 60, 120, 300, 600, 1200].map((value) => <option key={value} value={value}>×{value}</option>)}</select></label>
       </div>
       {simEvent && (simEvent.precipitation_mm !== rainMm || simEvent.duration_min !== duration || simEvent.moisture !== moisture) &&
         <p className="city-note">El escenario cambió: pulse «Iniciar de nuevo» para simular P = {rainMm} mm y D = {duration} min.</p>}
+      {simEvent && simDomain !== domain && <p className="city-note">Eligió «{SIM_DOMAINS[domain].label}»: pulse «Iniciar de nuevo» para simular esa área.</p>}
       {simBusy && <p className="city-note">{simBusy}</p>}
       <details className="city-assumptions" open={!!simEvent}><summary>Capas y escala de color</summary>
         <div className="city-toggle-grid">
-          {([['cells', 'Celdas (caudal)'], ['trails', 'Trayectorias'], ['particles', 'Partículas'], ['rain', 'Lluvia']] as const).map(([key, label]) =>
+          {([['cells', 'Celdas (caudal)'], ['network', 'Red de drenaje'], ['trails', 'Trayectorias'], ['particles', 'Partículas'], ['rain', 'Lluvia']] as const).map(([key, label]) =>
             <label key={key}><input type="checkbox" checked={style[key]} onChange={(change) => setStyle({ ...style, [key]: change.target.checked })} />{label}</label>)}
         </div>
         <div className="city-field"><span>Transparencia de la escorrentía: <b>{Math.round(style.opacity * 100)} %</b></span>
@@ -1448,11 +1552,11 @@ export default function CityView({ version, basin, event, onEventChange, onSimul
           </div></div>
       </details>
       {simEvent && <>
-        <div className="city-field"><span>t = <b>{numbers.format(simTime / 60)} min</b> de {simEvent.duration_min + 75} · <b>{phase}</b></span>
-          <input type="range" min={0} max={simEvent.duration_min + 75} step={1} value={Math.round(simTime / 60)} onChange={(change) => seek(Number(change.target.value))} aria-label="Instante de la simulación" />
+        <div className="city-field"><span>t = <b>{numbers.format(simTime / 60)} min</b> de {simEndMin} · <b>{phase}</b> · {SIM_DOMAINS[simDomain].label}</span>
+          <input type="range" min={0} max={simEndMin} step={1} value={Math.round(simTime / 60)} onChange={(change) => seek(Number(change.target.value))} aria-label="Instante de la simulación" />
         </div>
         <SimResults event={simEvent} status={simStatus} shared={event} phase={phase} />
-        {simStatus && simStatus.hydrograph.length > 2 && <Hydrograph points={simStatus.hydrograph} duration={simEvent.duration_min} />}
+        {simStatus && simStatus.hydrograph.length > 2 && <Hydrograph points={simStatus.hydrograph} duration={simEvent.duration_min} end={simEndMin} />}
         <div className="city-actions"><button type="button" className="secondary" onClick={captureForReport}>Guardar captura para el informe</button></div>
         <details className="city-assumptions"><summary>Método y supuestos</summary><p>{simEvent.method}</p><ul>{simEvent.assumptions.map((item) => <li key={item}>{item}</li>)}</ul>
           <p>Las gotas son un efecto gráfico ilustrativo. Las partículas y trayectorias siguen la red D8 a la velocidad TR-55 de cada celda (aceleradas ×{Math.min(speed, 15)} para que se vean); su color, como el de las celdas, es el caudal de tránsito de la celda. No representan profundidad ni extensión de inundación.</p></details>
@@ -1588,10 +1692,10 @@ function CatchmentSummary({ catchment }: { catchment: Catchment }) {
   </div>
 }
 
-function Hydrograph({ points, duration }: { points: [number, number][]; duration: number }) {
+function Hydrograph({ points, duration, end }: { points: [number, number][]; duration: number; end: number }) {
   const width = 300
   const h = 90
-  const tMax = Math.max(duration + 75, points[points.length - 1][0])
+  const tMax = Math.max(end, duration, points[points.length - 1][0])
   const qMax = Math.max(0.01, ...points.map(([, q]) => q))
   const step = Math.max(1, Math.floor(points.length / 300))
   const path = points.filter((_, index) => index % step === 0).map(([t, q], index) => `${index ? 'L' : 'M'}${((t / tMax) * width).toFixed(1)},${(h - (q / qMax) * (h - 6)).toFixed(1)}`).join('')

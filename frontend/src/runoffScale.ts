@@ -50,8 +50,8 @@ export function cssGradient(direction = '90deg') {
 }
 
 export async function fetchRunoffScale(precipitation: number, duration: number, moisture: string, mode: 'auto' | 'fija',
-  signal?: AbortSignal): Promise<RunoffScale> {
-  const parameters = new URLSearchParams({ precipitacion_mm: String(precipitation), duracion_min: String(duration), humedad: moisture, modo: mode })
+  domain: 'zona' | 'cabecera' = 'zona', signal?: AbortSignal): Promise<RunoffScale> {
+  const parameters = new URLSearchParams({ precipitacion_mm: String(precipitation), duracion_min: String(duration), humedad: moisture, modo: mode, dominio: domain })
   const response = await fetch(`/api/simulacion/escala?${parameters}`, { signal })
   const body = await response.json()
   if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `Código ${response.status}`)

@@ -45,7 +45,7 @@ def payload(**extra):
 
 @pytest.fixture(scope="module")
 def grid():
-    return api._simulation_grid()
+    return api._simulation_grid("cabecera")
 
 
 # --- Simulación 3D ---------------------------------------------------------------------------
@@ -58,6 +58,26 @@ def test_route_event_conserves_volume_and_matches_server_table(grid):
     peaks = np.array([q for _, q, _ in routed["hydrograph"]])
     assert peaks.max() > 0 and peaks[0] == 0
     assert np.all(routed["peak"] >= 0)
+
+
+def test_regional_domain_covers_the_whole_zone_and_conserves_volume():
+    grid = api._simulation_grid("zona")
+    assert grid["dominio"] == "zona" and grid["cell_m"] == 30
+    assert (grid["rows"], grid["columns"]) == (600, 600)
+    assert grid["drain_min"] > 75  # recorrido D8 largo: el evento se prolonga hasta drenar la zona
+    event = rain_event(grid, 42, 60, "normal")
+    assert event["grid"]["dominio"] == "zona"
+    assert event["summary"]["area_km2"] == pytest.approx(324, rel=0.01)
+    assert any("GLO-30" in text for text in event["assumptions"])
+    routed = route_event(grid, event)
+    assert routed["generated_m3"] == pytest.approx(event["summary"]["runoff_volume_m3"], rel=1e-5)
+    assert abs(routed["balance_error_pct"]) < 1e-6
+    assert max(q for _, q, _ in routed["hydrograph"]) > 0
+    mesh = client.get("/api/simulacion/malla")  # "zona" es el dominio por defecto
+    assert mesh.status_code == 200 and len(mesh.content) == 12 * 600 * 600
+    accumulation = np.frombuffer(mesh.content[8 * 360000:], "<f4")
+    assert accumulation.max() > 100 * 30 ** 2  # el río principal acumula > 0.09 km²
+    assert client.get("/api/simulacion/malla?dominio=otro").status_code == 422
 
 
 def test_scale_is_logarithmic_monotonic_and_stable(grid):

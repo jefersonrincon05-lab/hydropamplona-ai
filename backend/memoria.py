@@ -583,7 +583,7 @@ def build_report(snapshot: dict) -> bytes:
         ["Hidrograma", "Hidrograma unitario adimensional NRCS y convolución discreta", "NRCS NEH 630 cap. 16"],
         ["Tormenta de diseño", "Bloque uniforme o bloques alternos a partir de la curva IDF", "Chow et al. (1988)"],
         ["Cuenca y red de drenaje", "D8 sobre DEM acondicionado; órdenes de Strahler", "Jenson y Domingue (1988); Strahler (1957)"],
-        ["Simulación 3D", "Exceso SCS-CN por celda y tránsito por depósitos lineales en la red D8 de 8 m (velocidades TR-55)", "NRCS TR-55 (1986)"],
+        ["Simulación 3D", "Exceso SCS-CN por celda y tránsito por depósitos lineales en la red D8 (zona 30 m o cabecera 8 m; velocidades TR-55)", "NRCS TR-55 (1986)"],
     ])
 
     # 9. Estaciones ------------------------------------------------------------------------
@@ -776,7 +776,7 @@ def build_report(snapshot: dict) -> bytes:
             ("Precipitación", "P", s["evento"]["precipitation_mm"], "mm", "Evento compartido"),
             ("Duración", "D", s["evento"]["duration_min"], "min", "Evento compartido"),
             ("Intensidad", "i", s["intensidad_mm_h"], "mm/h", "P/D"),
-            ("Área simulada", "A", s["resumen_evento"]["area_km2"], "km²", "Malla de 8 m"),
+            ("Área simulada", "A", s["resumen_evento"]["area_km2"], "km²", f"Malla de {s.get('malla', {}).get('cell_m', 8):g} m"),
             ("CN medio", "CN", s["resumen_evento"]["mean_cn"], "—", "Coberturas por celda, suelo C"),
             ("Volumen generado", "Vg", s["volumen_generado_m3"], "m³", "Σ exceso·área"),
             ("Volumen salido", "Vs", s["volumen_salido_m3"], "m³", "Salidas y bordes"),
