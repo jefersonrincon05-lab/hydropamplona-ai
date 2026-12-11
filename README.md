@@ -23,7 +23,7 @@ Abrir [http://localhost:3000](http://localhost:3000). FastAPI publica los contra
 2. Cargar un CSV UTF-8 o un Excel XLSX. La primera fila requiere `id,longitud,latitud,precipitacion_mm`. La tabla puede incluir `fecha` en ISO 8601 sin zona horaria, con el mismo intervalo de acumulación en todas las estaciones comparadas. La interfaz abre el intervalo más reciente y permite escoger otro para recalcular. Usar un punto como separador decimal en CSV delimitado por coma.
 3. Comparar precipitación aritmética, Thiessen e isoyetas. Revisar las franjas, pesos y áreas.
 4. Alterar los parámetros del simulador y comparar escenarios. Con una cuenca activa, seleccionar una alternativa para mapear la diferencia de lámina respecto de los parámetros activos. Los campos hidrológicos precargados sirven para explorar el método.
-5. Consultar el análisis topográfico disponible o subir un GeoTIFF de elevación con CRS declarado y valores en metros. Exportar los resultados desde la interfaz.
+5. Consultar el análisis topográfico disponible o subir un GeoTIFF de elevación con CRS declarado y valores en metros. Exportar los resultados desde la interfaz: la exportación integral genera un libro de Excel de 16 hojas, la memoria de cálculo en PDF y un paquete ZIP con metadatos, todos del mismo escenario.
 
 El territorio administrativo sirve como contexto. La estimación de caudales para una cuenca real requiere delimitarla y caracterizarla con insumos verificados. La herramienta no es una modelación hidráulica validada.
 
@@ -43,4 +43,5 @@ npm run build --prefix frontend
 - [Base científica y auditoría](docs/ciencia/README.md)
 - [Motor de fase 1, balance y exceso por intervalos](docs/metodologia_hidrologica.md)
 - [Contratos de API y pruebas científicas](docs/contratos_api.md)
+- [Simulación 3D integrada y exportación integral (Excel, PDF, ZIP)](docs/exportacion-y-simulacion-integrada.md)
 - [Instrucciones para agentes](AGENTS.md)
