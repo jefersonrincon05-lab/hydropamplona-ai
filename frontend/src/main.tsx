@@ -134,6 +134,7 @@ function App() {
   // Estado de la simulación 3D (evento, escala, vista y captura) para la exportación integral.
   const [citySimulation, setCitySimulation] = useState<SimulationExport | null>(null)
   const defaultBasinRequested = useRef(false)
+  const defaultRainRequested = useRef(false)
   const [runoffMap, setRunoffMap] = useState<ScenarioMap | null>(null)
   const version = useVersion()
 
@@ -207,7 +208,7 @@ function App() {
     const timer = window.setTimeout(() => {
       api<FloodResult>('/api/hidrograma', {
         ...input, peak_position: design.peak_position, return_period_years: design.return_period_years,
-        idf: design.mode === 'idf' ? design.idf : null,
+        idf: design.mode === 'idf' ? design.idf : null, storm_shape: design.mode === 'triangular' ? 'triangular' : 'uniforme',
       }, controller.signal).then(setFlood).catch(() => { if (!controller.signal.aborted) setFlood(null) })
     }, 220)
     return () => { window.clearTimeout(timer); controller.abort() }
@@ -344,6 +345,16 @@ function App() {
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, catchment, basin])
+
+  // Al abrir Precipitación sin datos se carga el ejemplo didáctico (marcado como sintético) para que los
+  // polígonos de Thiessen y las isoyetas se vean de inmediato; el usuario puede importar sus registros.
+  useEffect(() => {
+    if (page === 'precipitacion' && !rainData && !rainBusy && !defaultRainRequested.current) {
+      defaultRainRequested.current = true
+      void loadRain()
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, rainData, rainBusy])
 
   function changeThreshold(value: number | null) {
     setStreamThreshold(value)

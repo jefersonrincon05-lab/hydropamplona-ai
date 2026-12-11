@@ -43,6 +43,15 @@ SOURCES = [
     ("Velocidad de flujo", "USDA-NRCS TR-55 (1986), apéndice F"),
     ("Drenaje D8 y acondicionamiento", "Jenson y Domingue (1988); Barnes, Lehman y Mulla (2014); Lindsay (2016)"),
     ("Morfometría", "Horton (1945); Strahler (1952, 1957); Schumm (1956); Miller (1953); Pike y Wilson (1971)"),
+    ("Precipitación media areal", "Thiessen (1911), Monthly Weather Review 39(7); isoyetas sobre malla IDW de Shepard (1968)"),
+    ("Tormenta de diseño", "Curva IDF de forma i = K·T^m/(t + c)^n; bloques alternos (Chow, Maidment y Mays, 1988, §14.4); "
+                           "hietograma triangular de Yen y Chow (1980), J. Hydraulics Div. ASCE 106(6)"),
+    ("Coeficiente C", "Ponderado por áreas; rangos de FHWA HEC-22 (2024), tabla 3-1, y Chow et al. (1988), tabla 15.1.1"),
+    ("Clima de referencia", "NASA POWER (LaRC), serie diaria de precipitación de la celda de Pamplona"),
+    ("Norma", "MVCT, Resolución 0330 de 2017 (RAS), art. 135 y tabla 16"),
+    ("Desarrollo del software", "Código desarrollado con asistencia de agentes de IA: OpenAI Codex (motor hidrológico), "
+                                "Google Antigravity (interfaz y cartografía) y Claude de Anthropic mediante Claude Code "
+                                "(simulación 3D, exportación e interfaz). Los cálculos se verifican con pruebas automáticas."),
 ]
 
 
@@ -103,6 +112,7 @@ def build_snapshot(payload: dict, build: dict) -> dict:
         try:
             flood = api.hydrograph_api(api.HydrographInput(
                 **inputs, idf=design.get("idf") if design.get("mode") == "idf" else None,
+                storm_shape="triangular" if design.get("mode") == "triangular" else "uniforme",
                 peak_position=design.get("peak_position", 0.5),
                 return_period_years=design.get("return_period_years", 10),
             ))

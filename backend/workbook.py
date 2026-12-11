@@ -333,7 +333,7 @@ def build_workbook(snapshot: dict, attachments: list[str] | None = None) -> byte
         ("CN de cobertura vegetal", "CNv", entries.get("vegetation_curve_number"), "—", "vegetation_curve_number", NUM4),
         ("Humedad antecedente", "AMC", moisture.get(entries.get("moisture"), entries.get("moisture")), "—", "moisture"),
         ("Relación de abstracción inicial", "λ = Ia/S", entries.get("initial_abstraction_ratio"), "—", "initial_abstraction_ratio", NUM4),
-        ("Distribución temporal de la tormenta", "—", "Bloques alternos (IDF)" if (snapshot.get("tormenta") or {}).get("mode") == "idf" else "Bloque uniforme", "—", "design.mode"),
+        ("Distribución temporal de la tormenta", "—", {"idf": "Bloques alternos (IDF)", "triangular": "Hietograma triangular (Yen y Chow, 1980)"}.get((snapshot.get("tormenta") or {}).get("mode"), "Bloque uniforme"), "—", "design.mode"),
         ("Período de retorno", "T", (snapshot.get("tormenta") or {}).get("return_period_years"), "años", "design.return_period_years", NUM2),
         ("Método activo", "—", meta["metodo_activo"], "—", "method"),
     ])
@@ -562,7 +562,7 @@ def build_workbook(snapshot: dict, attachments: list[str] | None = None) -> byte
         f, uh, storm, rat = flood["flood"], flood["flood"]["unit_hydrograph"], flood["storm"], flood["rational"]
         idf = storm.get("idf") or {}
         w.keyvalue([
-            ("Distribución temporal", "—", "Bloques alternos" if storm["mode"] == "bloques_alternos" else "Bloque uniforme", "—", "storm.mode"),
+            ("Distribución temporal", "—", {"bloques_alternos": "Bloques alternos (IDF)", "triangular": "Triangular (Yen y Chow, 1980)"}.get(storm["mode"], "Bloque uniforme"), "—", "storm.mode"),
             ("Paso de cálculo", "Δt", flood["dt_min"], "min", "dt_min", NUM4),
             ("Paso recomendado (0,133·Tc)", "Δt_r", f["recommended_dt_min"], "min", "flood.recommended_dt_min", NUM4),
             ("Lluvia total de la tormenta", "P", storm["total_mm"], "mm", "storm.total_mm", NUM4),

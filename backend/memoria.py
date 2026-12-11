@@ -581,7 +581,7 @@ def build_report(snapshot: dict) -> bytes:
         ["Lluvia media espacial", "Aritmética, polígonos de Thiessen e isoyetas por IDW", "Chow, Maidment y Mays (1988)"],
         ["Escorrentía de evento", "Método racional; número de curva SCS-CN con ajuste por humedad", "Kuichling (1889); NRCS NEH 630 caps. 9–10"],
         ["Hidrograma", "Hidrograma unitario adimensional NRCS y convolución discreta", "NRCS NEH 630 cap. 16"],
-        ["Tormenta de diseño", "Bloque uniforme o bloques alternos a partir de la curva IDF", "Chow et al. (1988)"],
+        ["Tormenta de diseño", "Bloque uniforme, hietograma triangular o bloques alternos a partir de la curva IDF", "Yen y Chow (1980); Chow et al. (1988)"],
         ["Cuenca y red de drenaje", "D8 sobre DEM acondicionado; órdenes de Strahler", "Jenson y Domingue (1988); Strahler (1957)"],
         ["Simulación 3D", "Exceso SCS-CN por celda y tránsito por depósitos lineales en la red D8 (zona 30 m o cabecera 8 m; velocidades TR-55)", "NRCS TR-55 (1986)"],
     ])
@@ -633,8 +633,17 @@ def build_report(snapshot: dict) -> bytes:
     if flood:
         storm = flood["storm"]
         idf = storm.get("idf")
-        story.append(P(f"Distribución temporal: {'bloques alternos' if storm['mode'] != 'uniforme' else 'bloque uniforme'}; "
+        story.append(P(f"Distribución temporal: { {'bloques_alternos': 'bloques alternos desde la IDF', 'triangular': 'hietograma sintético triangular (Yen y Chow, 1980)'}.get(storm['mode'], 'bloque uniforme') }; "
                        f"Δt = {num(storm['dt_min'], 2)} min; lluvia total {num(storm['total_mm'], 2)} mm."))
+        if storm.get("triangular"):
+            tri = storm["triangular"]
+            story.append(equation("h = 2·P / Td", f"2 · {num(storm['total_mm'], 2)} / {num(d_min / 60, 3)} h",
+                                  f"{num(tri['peak_intensity_mm_h'], 2)} mm/h"))
+            story.append(equation("ta = r · Td", f"{num(tri['advance_coefficient'], 2)} · {num(d_min, 1)} min",
+                                  f"{num(tri['time_to_peak_min'], 1)} min"))
+            story.append(P("Hietograma sintético triangular (Yen y Chow, 1980; Chow, Maidment y Mays, 1988, §14.4): la "
+                           "intensidad crece linealmente hasta h en ta y decrece hasta cero en Td. Cada bloque es la integral "
+                           "exacta del triángulo en su intervalo, de modo que la suma es P.", "small"))
         if idf:
             story.append(equation("i = K·T^m / (t + c)^n",
                                   f"{num(idf['k'], 1)}·{num(idf['return_period_years'], 0)}^{num(idf['m'], 3)} / "

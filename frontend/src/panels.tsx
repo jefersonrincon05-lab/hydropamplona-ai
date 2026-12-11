@@ -194,6 +194,16 @@ export function Precipitation({ rain, data, source, busy, error, band, setBand, 
             <div>{overlay && <button type="button" className="text-button" onClick={() => setOverlay(overlay)}>Ver capa</button>}
               <button type="button" className="text-button" onClick={() => onApply(value)}>Usar lluvia <ArrowRight size={13} /></button></div></div>)}
         </div>
+        <div className="rain-formulas">
+          <div><b>Promedio aritmético</b><p className="formula">P̄ = (1/n) · Σ P<sub>i</sub></p><p className="muted compact">Válido con estaciones uniformes y relieve suave.</p></div>
+          <div><b>Polígonos de Thiessen</b><p className="formula">P̄ = Σ (A<sub>i</sub> · P<sub>i</sub>) / A</p><p className="muted compact">A<sub>i</sub>: área de la cuenca más cercana a la estación i (mediatrices entre estaciones). Thiessen (1911).</p></div>
+          <div><b>Isoyetas</b><p className="formula">P̄ = Σ (A<sub>j</sub> · P̄<sub>j</sub>) / A</p><p className="muted compact">A<sub>j</sub>: área entre dos isoyetas; P̄<sub>j</sub>: su valor medio. Isoyetas trazadas sobre una malla IDW, w = 1/d<sup>{format(power, 1)}</sup> (Shepard, 1968).</p></div>
+        </div>
+        <div className="action-row">
+          <button type="button" className="button" onClick={() => setOverlay('thiessen')}>Ver polígonos de Thiessen en el mapa</button>
+          <button type="button" className="button" onClick={() => setOverlay('isohyets')}>Ver isoyetas en el mapa</button>
+        </div>
+        <p className="muted compact">Referencias: Thiessen, A. H. (1911). Precipitation averages for large areas. <i>Monthly Weather Review</i>, 39(7), 1082-1089. Shepard, D. (1968). A two-dimensional interpolation function for irregularly-spaced data. <i>Proc. ACM National Conference</i>, 517-524. Chow, V. T., Maidment, D. R. y Mays, L. W. (1988). <i>Applied Hydrology</i>, §3.4. Monsalve Sáenz, G. (1999). <i>Hidrología en la ingeniería</i>, Escuela Colombiana de Ingeniería.</p>
         <details className="calculation-detail"><summary>Áreas de influencia de Thiessen</summary><Table rows={rain.thiessen_areas} columns={[['station_id', 'Punto'], ['precipitation_mm', 'Precipitación (mm)'], ['area_km2', 'Área (km²)'], ['weight', 'Peso'], ['contribution_mm', 'Aporte (mm)']]} /></details>
         <details className="calculation-detail"><summary>Áreas entre isoyetas</summary><Table rows={rain.isohyet_areas} columns={[['lower_mm', 'Desde (mm)'], ['upper_mm', 'Hasta (mm)'], ['area_km2', 'Área (km²)'], ['representative_mm', 'Representante (mm)'], ['contribution_mm', 'Aporte (mm)']]} /></details>
       </div>
@@ -236,9 +246,34 @@ export function Methodology({ result }: { result: Runoff | null }) {
         <Table rows={balances} columns={[[ 'method', 'Método' ], ['residual', 'Residuo (m³)'], ['relative', 'Error relativo (%)'], ['status', 'Cierre numérico']]} />
       </>}
       {result && <details className="calculation-detail"><summary>Resultados intermedios de la ejecución actual</summary><pre>{JSON.stringify(result, null, 2)}</pre></details>}
+      <h3>Tormenta de diseño</h3>
+      <p className="formula">i = K · T<sup>m</sup> / (t + c)<sup>n</sup> · h = 2P / T<sub>d</sub>, t<sub>a</sub> = r · T<sub>d</sub></p>
+      <p>La curva IDF da la intensidad i (mm/h) para una duración t (min) y un período de retorno T (años). La tormenta se reparte en el tiempo como bloque uniforme, como hietograma sintético triangular (Yen y Chow, 1980) o con bloques alternos desde la IDF (Chow, Maidment y Mays, 1988, §14.4). El hidrograma de crecida convoluciona el exceso SCS-CN con el hidrograma unitario adimensional del NRCS (NEH 630, cap. 16).</p>
       <h3>Referencias</h3>
-      <ul><li><a target="_blank" rel="noreferrer" href="https://www.nrcs.usda.gov/resources/guides-and-instructions/urban-hydrology-for-small-watersheds-tr-55">USDA SCS. Urban Hydrology for Small Watersheds, TR-55.</a></li>
-      <li><a target="_blank" rel="noreferrer" href="https://www.fhwa.dot.gov/engineering/hydraulics/pubs/10009/10009.pdf">FHWA. Urban Drainage Design Manual, HEC-22.</a></li></ul>
+      <ol className="references">
+        <li>Thiessen, A. H. (1911). Precipitation averages for large areas. <i>Monthly Weather Review</i>, 39(7), 1082-1089.</li>
+        <li>Shepard, D. (1968). A two-dimensional interpolation function for irregularly-spaced data. <i>Proceedings of the 1968 ACM National Conference</i>, 517-524. doi:10.1145/800186.810616.</li>
+        <li>Yen, B. C. y Chow, V. T. (1980). Design hyetographs for small drainage structures. <i>Journal of the Hydraulics Division, ASCE</i>, 106(6), 1055-1076.</li>
+        <li>Chow, V. T., Maidment, D. R. y Mays, L. W. (1988). <i>Applied Hydrology</i>. McGraw-Hill. (Trad.: <i>Hidrología aplicada</i>, 1994.)</li>
+        <li><a target="_blank" rel="noreferrer" href="https://www.nrcs.usda.gov/resources/guides-and-instructions/urban-hydrology-for-small-watersheds-tr-55">USDA SCS (1986). Urban Hydrology for Small Watersheds, TR-55, 2.ª ed.</a></li>
+        <li>USDA NRCS. <i>National Engineering Handbook</i>, parte 630 (Hydrology), caps. 9, 10, 15 y 16.</li>
+        <li><a target="_blank" rel="noreferrer" href="https://www.fhwa.dot.gov/engineering/hydraulics/library_arc.cfm?pub_number=22">FHWA (2024). Urban Drainage Design Manual, HEC-22, 4.ª ed.</a></li>
+        <li>Neitsch, S. L., Arnold, J. G., Kiniry, J. R. y Williams, J. R. (2011). <i>SWAT Theoretical Documentation, Version 2009</i>. TR-406.</li>
+        <li>Kirpich, Z. P. (1940). Time of concentration of small agricultural watersheds. <i>Civil Engineering</i>, 10(6), 362.</li>
+        <li>Barnes, R., Lehman, C. y Mulla, D. (2014). Priority-flood. <i>Computers &amp; Geosciences</i>, 62, 117-127.</li>
+        <li><a target="_blank" rel="noreferrer" href="https://normas.cra.gov.co/gestor/docs/resolucion_minviviendact_0330_2017.htm">MVCT (2017). Resolución 0330, Reglamento Técnico del Sector de Agua Potable y Saneamiento Básico (RAS).</a></li>
+      </ol>
+      <h3>Fuentes de datos</h3>
+      <ul className="references">
+        <li>Copernicus DEM GLO-30, doi:10.5270/ESA-c5d3d65. © DLR e.V. 2010-2014 y © Airbus 2014-2018, Copernicus/ESA.</li>
+        <li>Zanaga, D. et al. (2022). ESA WorldCover 10 m 2021 v200. doi:10.5281/zenodo.7254221.</li>
+        <li>IGAC. Cartografía básica 1:1000 y 1:25 000 de Pamplona (curvas de nivel, drenaje, edificaciones).</li>
+        <li>IDEAM. Catálogo Nacional de Estaciones (CC BY-SA 4.0).</li>
+        <li>NASA POWER (Langley Research Center). Serie diaria de precipitación de la celda de Pamplona.</li>
+      </ul>
+      <h3>Créditos y cómo citar</h3>
+      <p>El código de HydroPamplona fue desarrollado con asistencia de agentes de inteligencia artificial, bajo la dirección y revisión de su autor: <b>OpenAI Codex</b> (motor hidrológico y módulos científicos), <b>Google Antigravity</b> (interfaz y cartografía) y <b>Claude</b>, de Anthropic, mediante <b>Claude Code</b> (simulación 3D, exportación, hietograma triangular, curva IDF e interfaz). Las ecuaciones provienen de las referencias citadas y se verifican con pruebas automáticas contra soluciones a mano; la responsabilidad del uso de los resultados es de quien los aplica.</p>
+      <p className="muted compact">Cita sugerida: HydroPamplona AI. Laboratorio de hidrología urbana del río Pamplonita Versión indicada en el pie de la página. Desarrollado con asistencia de OpenAI Codex, Google Antigravity y Claude (Anthropic, Claude Code). https://hydropamplona-ai-production.up.railway.app</p>
       <Notice>Los resultados son estimaciones hidrológicas de evento. Un pronóstico de inundación requiere un modelo hidráulico calibrado y validado.</Notice>
     </div>
   </section>

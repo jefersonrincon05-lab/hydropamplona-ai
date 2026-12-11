@@ -124,7 +124,7 @@ export type { GeoJsonObject }
 export interface IdfCurve { k: number; m: number; c: number; n: number; return_period_years: number }
 
 export interface DesignStormSettings {
-  mode: 'uniforme' | 'idf'
+  mode: 'uniforme' | 'idf' | 'triangular'
   idf: IdfCurve
   peak_position: number
   return_period_years: number
@@ -132,7 +132,8 @@ export interface DesignStormSettings {
 
 export interface FloodResult {
   dt_min: number
-  storm: { mode: string; dt_min: number; rain_mm: number[]; total_mm: number; idf?: IdfCurve & { intensity_for_duration_mm_h: number } }
+  storm: { mode: string; dt_min: number; rain_mm: number[]; total_mm: number; idf?: IdfCurve & { intensity_for_duration_mm_h: number }
+    triangular?: { peak_intensity_mm_h: number; time_to_peak_min: number; recession_min: number; advance_coefficient: number; equation: string; reference: string } }
   flood: {
     times_min: number[]; flow_m3_s: number[]; rain_mm: number[]; excess_mm: number[]; losses_mm: number[]
     peak_m3_s: number; time_to_peak_min: number; volume_m3: number; excess_volume_m3: number; volume_error_pct: number

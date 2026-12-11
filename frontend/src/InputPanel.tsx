@@ -37,6 +37,33 @@ function DesignStorm({ intensity, duration, tc }: { intensity: number; duration:
   </figure>
 }
 
+/** Origen y uso del coeficiente C: ponderación por áreas, dónde entra en el cálculo y rangos de referencia. */
+function CoefficientOrigin({ input, effective }: { input: RunoffInput; effective?: number }) {
+  const imp = input.impervious_pct / 100
+  const veg = input.vegetation_pct / 100
+  const rest = Math.max(0, 1 - imp - veg)
+  const c = effective ?? rest * input.runoff_coefficient + imp * 0.9 + veg * 0.2
+  const f2 = (v: number) => fmt(v, 2)
+  return <details className="calculation-detail coefficient-origin"><summary>¿De dónde sale C y cómo se usa?</summary>
+    <p><b>1. Ponderación por áreas.</b> La cuenca se divide en tres superficies y C se promedia con su fracción de área (Chow, Maidment y Mays, 1988, §15.1; HEC-22, 2024, §3.2.2):</p>
+    <p className="formula">C = (C<sub>resto</sub>·A<sub>resto</sub> + C<sub>imp</sub>·A<sub>imp</sub> + C<sub>veg</sub>·A<sub>veg</sub>) / A</p>
+    <p className="formula">C = {f2(input.runoff_coefficient)}·{f2(rest)} + 0,90·{f2(imp)} + 0,20·{f2(veg)} = <b>{f2(c)}</b></p>
+    <ul>
+      <li><b>C<sub>resto</sub> = {f2(input.runoff_coefficient)}</b>: lo elige usted con el control de arriba. El valor inicial 0,45 es ilustrativo (zona residencial media de la tabla de HEC-22), no una medición en Pamplona.</li>
+      <li><b>C<sub>imp</sub> = 0,90</b>: techos, vías y andenes (pavimento asfáltico o de concreto: 0,70–0,95).</li>
+      <li><b>C<sub>veg</sub> = 0,20</b>: prados y zonas verdes (0,05–0,35 según suelo y pendiente).</li>
+      <li>Las fracciones A<sub>imp</sub> = {fmt(input.impervious_pct, 0)} % y A<sub>veg</sub> = {fmt(input.vegetation_pct, 0)} % son las de la sección «Cuenca»; A<sub>resto</sub> = 100 % − A<sub>imp</sub> − A<sub>veg</sub>.</li>
+    </ul>
+    <p><b>2. Dónde se usa.</b> Solo en el método racional: caudal pico Q<sub>p</sub> = C·i·A/3,6 (m³/s, con i en mm/h para t = Tc y A en km²) y lámina escurrida C·P. Para T &gt; 10 años se multiplica por el factor de frecuencia C<sub>f</sub> de HEC-22 (1,1; 1,2; 1,25), con C·C<sub>f</sub> ≤ 1. El método SCS-CN no usa C: usa el número de curva CN, ponderado de la misma manera.</p>
+    <table className="mini-table"><thead><tr><th>Superficie</th><th>C de referencia</th></tr></thead><tbody>
+      <tr><td>Centro comercial</td><td>0,70–0,95</td></tr><tr><td>Residencial unifamiliar</td><td>0,30–0,50</td></tr>
+      <tr><td>Residencial multifamiliar</td><td>0,40–0,75</td></tr><tr><td>Parques y cementerios</td><td>0,10–0,25</td></tr>
+      <tr><td>Pavimento asfáltico o de concreto</td><td>0,70–0,95</td></tr><tr><td>Prados, suelo arcilloso con pendiente &gt; 7 %</td><td>0,25–0,35</td></tr>
+    </tbody></table>
+    <p className="muted compact">Fuentes: FHWA (2024). <i>Urban Drainage Design Manual</i>, HEC-22, 4.ª ed., tabla 3-1. Chow, V. T., Maidment, D. R. y Mays, L. W. (1988). <i>Applied Hydrology</i>, tabla 15.1.1. MVCT (2017). Resolución 0330, art. 135 (racional solo para áreas menores de 80 ha). Para diseño, C debe justificarse con la cobertura real de la cuenca.</p>
+  </details>
+}
+
 function Section({ index, icon, title, aside, children }: { index: number; icon: ReactNode; title: string; aside?: ReactNode; children: ReactNode }) {
   return <fieldset className="param-section">
     <legend><span className="param-index">{index}</span>{icon}<span>{title}</span>{aside}</legend>
@@ -75,8 +102,8 @@ export function Simulation({ input, onInput, method, setMethod, onReset, result,
     </div>
     <div className="params-body">
       <Section index={1} icon={<CloudRain size={15} />} title="Tormenta de diseño">
-        {!idfMode && <DesignStorm intensity={input.intensity_mm_h} duration={input.duration_minutes} tc={input.concentration_minutes} />}
-        <StormDistribution design={design} setDesign={setDesign} />
+        {design.mode === 'uniforme' && <DesignStorm intensity={input.intensity_mm_h} duration={input.duration_minutes} tc={input.concentration_minutes} />}
+        <StormDistribution design={design} setDesign={setDesign} total={input.precipitation_mm} duration={input.duration_minutes} tc={input.concentration_minutes} />
         <NumericField id="intensity_mm_h" label={idfMode ? 'Intensidad de diseño i(Tc)' : 'Intensidad'} readOnly={idfMode} unit="mm/h" value={input.intensity_mm_h} min={0} max={500} step={1} slider sliderMax={150}
           onChange={(value) => set('intensity_mm_h', value)}
           presets={idfMode ? undefined : [{ label: '12', value: 12 }, { label: '28', value: 28 }, { label: '45', value: 45 }, { label: '70', value: 70 }, { label: '115', value: 115 }]}
@@ -152,6 +179,7 @@ export function Simulation({ input, onInput, method, setMethod, onReset, result,
           <span>Valor ponderado del área</span>
           <b>{method === 'rational' ? `C = ${fmt(composition.effective_coefficient, 2)}` : `CN = ${fmt(composition.effective_curve_number, 1)}`}</b>
         </div>}
+        {method === 'rational' && <CoefficientOrigin input={input} effective={composition?.effective_coefficient} />}
       </Section>
     </div>
   </section>
