@@ -157,10 +157,10 @@ export default function MapPanel(props: Props) {
       opacity: dark ? 0.48 : 0.69, attribution: relief.dem_citation ?? 'Copernicus DEM GLO-30', crossOrigin: true,
     }).addTo(layers)
     if (relief && options.slope) L.imageOverlay('/data/pamplona-pendientes.png', relief.bounds, {
-      opacity: 0.75, attribution: relief.dem_citation ?? 'Copernicus DEM GLO-30', crossOrigin: true,
+      opacity: 0.9, attribution: relief.dem_citation ?? 'Copernicus DEM GLO-30', crossOrigin: true,
     }).addTo(layers)
     if (relief && options.cover) L.imageOverlay('/data/pamplona-cobertura.png', relief.bounds, {
-      opacity: 0.73, attribution: relief.land_cover_citation ?? 'ESA WorldCover', crossOrigin: true,
+      opacity: 0.88, attribution: relief.land_cover_citation ?? 'ESA WorldCover', crossOrigin: true,
     }).addTo(layers)
     if (contours && options.contours) L.geoJSON(contours, {
       style: { color: '#875b40', weight: 0.7, opacity: 0.7 },
@@ -226,11 +226,12 @@ export default function MapPanel(props: Props) {
       },
     }).addTo(layers)
     if (boundary && options.boundary) L.geoJSON(boundary, {
-      style: { color: dark ? '#64d8d1' : '#098b88', weight: 2.1, fillColor: '#57c2b4', fillOpacity: 0.09, dashArray: '6 4', interactive: false },
+      style: { color: dark ? '#64d8d1' : '#098b88', weight: 2.1, fillColor: '#57c2b4', fillOpacity: options.slope || options.cover ? 0 : 0.09, dashArray: '6 4', interactive: false },
       attribution: 'Límite municipal · IGAC',
     }).addTo(layers)
     if (urban && options.urban) L.geoJSON(urban, {
-      style: { color: '#066a72', weight: 1.5, fillColor: '#088e99', fillOpacity: 0.20, interactive: false },
+      // Sobre la pendiente o la cobertura solo el contorno: el relleno blanqueaba el casco urbano.
+      style: { color: dark ? '#7fe3ea' : '#066a72', weight: 1.6, fillColor: '#088e99', fillOpacity: options.slope || options.cover ? 0 : 0.14, interactive: false },
       attribution: 'Cabecera municipal · DANE',
     }).addTo(layers)
     if (basin) L.geoJSON(basin, {

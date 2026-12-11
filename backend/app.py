@@ -258,6 +258,8 @@ class HydrographInput(RunoffInput):
     idf: IdfCurve | None = None
     peak_position: float = Field(default=0.5, ge=0, le=1)
     return_period_years: float = Field(default=10, gt=1, le=10_000)
+    # Sin IDF: bloque uniforme o hietograma sintético triangular (Yen y Chow, 1980) con la P total.
+    storm_shape: Literal["uniforme", "triangular"] = "uniforme"
 
 
 @app.post("/api/hidrograma")
@@ -270,8 +272,13 @@ def hydrograph_api(request: HydrographInput):
     steps = max(1, int(np.ceil(duration / target - 1e-9)))
     dt = duration / steps
     idf = request.idf.model_dump() if request.idf else None
-    storm = design_hyetograph(duration, dt, total_mm=request.precipitation_mm, idf=idf,
-                              peak_position=request.peak_position)
+    if idf is None and request.storm_shape == "triangular":
+        from .hyetograph import triangular_hyetograph
+        storm = triangular_hyetograph(duration, dt, total_mm=request.precipitation_mm,
+                                      peak_position=request.peak_position)
+    else:
+        storm = design_hyetograph(duration, dt, total_mm=request.precipitation_mm, idf=idf,
+                                  peak_position=request.peak_position)
     flood = flood_hydrograph(rain_mm=storm["rain_mm"], dt_min=dt, area_km2=request.area_km2,
                              curve_number=curve_number, tc_min=tc, moisture=request.moisture,
                              initial_abstraction_ratio=request.initial_abstraction_ratio)
@@ -405,6 +412,7 @@ def export_api(file_format: Literal["csv", "xlsx", "pdf", "geojson", "gpkg"], re
             try:
                 flood = hydrograph_api(HydrographInput(
                     **inputs, idf=design.get("idf") if design.get("mode") == "idf" else None,
+                    storm_shape="triangular" if design.get("mode") == "triangular" else "uniforme",
                     peak_position=design.get("peak_position", 0.5), return_period_years=design.get("return_period_years", 10),
                 ))
             except ValueError:

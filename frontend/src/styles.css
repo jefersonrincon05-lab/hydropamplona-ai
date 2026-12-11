@@ -1157,3 +1157,23 @@ p.nf-warn, p.nf-error { margin: 0; font-size: 11.5px; line-height: 1.45; }
 [data-theme="dark"] .city-icon svg { color: var(--ink); }
 [data-theme="dark"] .city-assumptions, [data-theme="dark"] .city-toggle-grid { color: #c9d6dc; }
 [data-theme="dark"] .city-assumptions summary { color: #4db7e5; }
+
+/* Curva IDF */
+.idf-chart { margin: 0; padding: 8px 8px 6px; border-radius: 10px; border: 1px solid var(--border); background: linear-gradient(180deg, var(--water-50), transparent); display: grid; gap: 6px; }
+.idf-chart svg { width: 100%; display: block; }
+.idf-chart .grid { stroke: var(--border); stroke-width: 1; }
+.idf-chart .tick { font-size: 9px; fill: var(--muted); }
+.idf-chart figcaption { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); padding: 0 4px; }
+.idf-chart .idf-eq { font-size: 13.5px; line-height: 1.5; }
+.rain-formulas { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.rain-formulas > div { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.rain-formulas .formula { margin: 6px 0; }
+.coefficient-origin p, .coefficient-origin li { font-size: 12.5px; line-height: 1.5; }
+.coefficient-origin ul { padding-left: 18px; margin: 4px 0 8px; }
+.mini-table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 6px 0; }
+.mini-table th, .mini-table td { border-bottom: 1px solid var(--border); padding: 4px 6px; text-align: left; }
+.references { padding-left: 20px; display: grid; gap: 4px; font-size: 13px; line-height: 1.5; }
+.idf-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--muted); }
+.idf-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.idf-legend span.active { color: var(--ink); font-weight: 700; }
+.idf-legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }

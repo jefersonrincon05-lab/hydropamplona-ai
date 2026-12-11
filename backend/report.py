@@ -347,7 +347,10 @@ def technical_report(*, title: str, inputs: dict, result: dict, method: str, row
         idf = storm.get("idf")
         storm_text = (f"Bloques alternos desde la curva IDF i = {_number(idf['k'], 1)} · T^{_number(idf['m'], 3)} / (t + {_number(idf['c'], 1)})^{_number(idf['n'], 3)} "
                       f"con T = {_number(idf['return_period_years'], 0)} años." if idf else
-                      "Bloque uniforme: la lámina P se reparte por igual en los intervalos de la duración D.")
+                      (f"Hietograma sintético triangular (Yen y Chow, 1980): pico h = 2P/Td = "
+                       f"{_number(storm['triangular']['peak_intensity_mm_h'], 1)} mm/h en ta = r·Td = "
+                       f"{_number(storm['triangular']['time_to_peak_min'], 1)} min." if storm.get("triangular") else
+                       "Bloque uniforme: la lámina P se reparte por igual en los intervalos de la duración D."))
         elements += [
             Paragraph("5.3 Hidrograma de crecida por convolución", s["h2"]),
             Paragraph(f"Hietograma de diseño: {storm_text} Intervalo de cálculo Δt = {_number(flood['dt_min'], 2)} min "

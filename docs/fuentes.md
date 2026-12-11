@@ -44,3 +44,7 @@ El script `data/preparar_capas.py` requiere NumPy, Rasterio, Shapely ≥ 2.1, Py
 | `drain-all.geojson` | [Drenaje sencillo IGAC](https://mapas.igac.gov.co/server/rest/services/carto/carto25000colombia2017/MapServer/21/query). Consultar los identificadores en la extensión `-72.85,7.23,-72.50,7.50` con `geometryType=esriGeometryEnvelope`, `inSR=4326`, `spatialRel=esriSpatialRelIntersects` y `returnIdsOnly=true`. Consultar la geometría por lotes de identificadores con `outSR=4326`, `f=geojson` y los atributos `OBJECTID,NOMBRE_GEOGRAFICO,ESTADO_DRENAJE`. Unir las páginas como un FeatureCollection. |
 | `glo30.tif` | [Tesela N07 W073 de Copernicus DEM](https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N07_00_W073_00_DEM/Copernicus_DSM_COG_10_N07_00_W073_00_DEM.tif) |
 | `landcover.tif` | [Tesela N06 W075 de ESA WorldCover 2021](https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N06W075_Map.tif) |
+
+## Capas raster del mapa 2D
+
+`scripts/generar_capas_mapa.py` regenera `pamplona-relieve.png` y `pamplona-pendientes.png` a la resolución nativa del DEM Copernicus GLO-30 (1 arcsec), y `pamplona-cobertura.png` con ESA WorldCover a 10 m. Las filas se reproyectan a Web Mercator para Leaflet. La rampa de pendientes no tiene blancos: los fondos de valle ya no se confunden con el mapa base.

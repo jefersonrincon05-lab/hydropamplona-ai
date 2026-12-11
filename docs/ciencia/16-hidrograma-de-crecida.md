@@ -72,3 +72,18 @@ producto C·Cf se limita a 1:
 - Témez, J. R. (1978). *Cálculo hidrometeorológico de caudales máximos en pequeñas cuencas naturales*. MOPU.
 - FHWA (2009). *HEC-22 Urban Drainage Design Manual*, 3.ª ed.
 - Chow, V. T., Maidment, D. R., Mays, L. W. (1988). *Applied Hydrology*, cap. 14–15.
+
+## Hietograma sintético triangular (Yen y Chow, 1980)
+
+Tercera distribución temporal de la tormenta, junto al bloque uniforme y los bloques alternos (`storm_shape: "triangular"` en `/api/hidrograma`, `design.mode = "triangular"` en la interfaz y la exportación). Módulo `backend/hyetograph.py`; no modifica `design_hyetograph`.
+
+- Pico h = 2P/Td en ta = r·Td; recesión tb = Td − ta. r es el coeficiente de avance (control «Posición del pico»).
+- Cada bloque es la integral exacta del triángulo en su intervalo: F(t) = P·t²/(ta·Td) para t ≤ ta y F(t) = P − P·(Td − t)²/((Td − ta)·Td) para t > ta. La suma de los bloques es P.
+- Caso a mano: P = 40 mm, Td = 60 min, r = 0,5 → F(15) = 5 mm, F(30) = 20 mm, F(45) = 35 mm (`tests/test_hietograma_triangular.py`).
+- Con la misma P, la lámina escurrida SCS-CN es la misma que con el bloque uniforme, pero el pico del hidrograma es mayor.
+
+Referencias: Yen, B. C. y Chow, V. T. (1980). Design hyetographs for small drainage structures. *J. Hydraulics Div., ASCE*, 106(6), 1055–1076. Chow, Maidment y Mays (1988), §14.4.
+
+## Curva IDF en la interfaz
+
+El panel de tormenta dibuja i(t) = K·T^m/(t + c)^n para T = 2 a 100 años con los coeficientes ingresados, marca i(Tc) e i(D), y muestra la ecuación sustituida y P(D) = i(D)·D. Los coeficientes iniciales son de ejemplo: no son la IDF del IDEAM.
