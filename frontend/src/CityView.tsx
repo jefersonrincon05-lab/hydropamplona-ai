@@ -472,7 +472,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
   let simTickAt = 0
   let simDebt = 0
   let style: RunoffStyle = DEFAULT_STYLE
-  const PARTICLES = 7000
+  const PARTICLES = 10000
   const particleCell = new Int32Array(PARTICLES).fill(-1)
   const particleProgress = new Float32Array(PARTICLES)
   const particlePositions = new Float32Array(PARTICLES * 3).fill(-1e6)
@@ -480,8 +480,27 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
   const particleGeometry = new THREE.BufferGeometry()
     .setAttribute('position', new THREE.BufferAttribute(particlePositions, 3))
     .setAttribute('color', new THREE.BufferAttribute(particleColors, 3))
-  const particleMaterial = new THREE.PointsMaterial({ vertexColors: true, size: 3.2, sizeAttenuation: false, transparent: true, opacity: 0.85, depthWrite: false })
+  // Gota redonda con núcleo claro y borde azul oscuro: se distingue sobre terreno claro y oscuro.
+  const dropTexture = (() => {
+    const size = 64
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = size
+    const ctx = canvas.getContext('2d')!
+    const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
+    gradient.addColorStop(0, 'rgba(255,255,255,1)')
+    gradient.addColorStop(0.45, 'rgba(255,255,255,0.95)')
+    gradient.addColorStop(0.62, 'rgba(10,40,95,0.95)')
+    gradient.addColorStop(0.8, 'rgba(10,40,95,0.45)')
+    gradient.addColorStop(1, 'rgba(10,40,95,0)')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, size, size)
+    const texture = new THREE.CanvasTexture(canvas)
+    texture.colorSpace = THREE.SRGBColorSpace
+    return texture
+  })()
+  const particleMaterial = new THREE.PointsMaterial({ vertexColors: true, map: dropTexture, size: 8, sizeAttenuation: false, transparent: true, opacity: 1, alphaTest: 0.05, depthWrite: false })
   const particles = new THREE.Points(particleGeometry, particleMaterial)
+  particles.renderOrder = 10
   particles.frustumCulled = false
   particles.visible = false
   world.add(particles)
@@ -572,9 +591,14 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
     }
   }
   const rgb: [number, number, number] = [0, 0, 0]
-  const colorFor = (q: number) => {
-    if (!style.scale) return rampColor(0.5, rgb)
-    return rampColor(Math.max(0, scalePosition(q, style.scale)), rgb)
+  // Color de las partículas: celeste intenso en caudales bajos a azul profundo en los altos (nunca blanco,
+  // para que no se confunda con el terreno claro). El borde oscuro de la textura da contraste.
+  const particleColor = (q: number) => {
+    const level = style.scale ? Math.max(0, Math.min(1, scalePosition(q, style.scale))) : 0.5
+    rgb[0] = 0.25 + (0.04 - 0.25) * level
+    rgb[1] = 0.85 + (0.36 - 0.85) * level
+    rgb[2] = 1.0 + (0.92 - 1.0) * level
+    return rgb
   }
   const RAIN = 2600
   const rainPositions = new Float32Array(RAIN * 6)
@@ -621,7 +645,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       if (!cn[i]) continue
       const q = sim.discharge[i]
       if (q <= 2e-4) continue
-      if (Math.random() < Math.min(1, (Math.log10(q) + 4) / 3)) {
+      if (Math.random() < Math.max(0.3, Math.min(1, (Math.log10(q) + 4) / 3))) {
         particleCell[p] = i
         particleProgress[p] = Math.random()
         if (p < TRAILS) trailHistory.fill(NaN, p * TRAIL_POINTS * 3, (p + 1) * TRAIL_POINTS * 3)
@@ -638,7 +662,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
     const cell = sim.event.grid.cell_m
     for (let p = 0; p < PARTICLES; p++) {
       let i = particleCell[p]
-      if (i < 0 || sim.discharge[i] <= 1e-4) { if (Math.random() < 0.08) spawnParticle(p); i = particleCell[p]; if (i < 0) continue }
+      if (i < 0 || sim.discharge[i] <= 1e-4) { if (Math.random() < 0.35) spawnParticle(p); i = particleCell[p]; if (i < 0) continue }
       const j = downstream[i]
       if (j < 0 || !cn[j]) { spawnParticle(p); continue }
       particleProgress[p] += (velocity[i] * visual * dtReal) / cell
@@ -657,11 +681,12 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       const x = x1 + (x2 - x1) * k
       const y = y1 + (y2 - y1) * k
       const z = height(x, y).z
-      const py = Number.isFinite(z) ? z - Z_REF + 1.2 : -1e6
+      // Elevadas sobre el terreno en proporción a la celda: con celdas de 30 m la malla interpolada las ocultaba.
+      const py = Number.isFinite(z) ? z - Z_REF + Math.max(1.5, cell * 0.15) : -1e6
       particlePositions[p * 3] = x
       particlePositions[p * 3 + 1] = py
       particlePositions[p * 3 + 2] = -y
-      const color = colorFor(sim.discharge[a])
+      const color = particleColor(sim.discharge[a])
       particleColors[p * 3] = color[0]
       particleColors[p * 3 + 1] = color[1]
       particleColors[p * 3 + 2] = color[2]
@@ -1032,8 +1057,8 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
     },
     setRunoffStyle(next) {
       style = next
-      particleMaterial.opacity = next.opacity
-      particleMaterial.size = Math.max(1.5, next.width * 1.4)
+      particleMaterial.opacity = Math.min(1, 0.25 + next.opacity)
+      particleMaterial.size = Math.max(6, next.width * 3.6)
       trailMaterial.opacity = next.opacity
       trailMaterial.linewidth = next.width
       for (const { material, factor } of drainageMaterials) material.linewidth = Math.max(1, next.width * factor)
