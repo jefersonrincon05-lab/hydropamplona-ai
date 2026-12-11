@@ -160,7 +160,8 @@ if (uWaterOn > 0.5) {
   vec2 wuv = vec2((vLocal.x - uWaterRect.x) / uWaterRect.z, (uWaterRect.y - vLocal.y) / uWaterRect.w);
   if (wuv.x >= 0.0 && wuv.x <= 1.0 && wuv.y >= 0.0 && wuv.y <= 1.0) {
     vec4 w = texture2D(uWater, wuv);
-    diffuseColor.rgb = mix(diffuseColor.rgb, w.rgb, w.a);
+    // Oscurece el terreno bajo la lámina para que los tonos claros de caudal bajo contrasten.
+    diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.45 * w.a), w.rgb, w.a);
   }
 }`)
   }
@@ -475,6 +476,9 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
   const PARTICLES = 10000
   const particleCell = new Int32Array(PARTICLES).fill(-1)
   const particleProgress = new Float32Array(PARTICLES)
+  // Vida de cada gota (s reales): al vencer renace según el peso de las celdas activas. Sin esto todas
+  // terminaban acumuladas en los ríos grandes, lejos de la vista, y las laderas quedaban vacías.
+  const particleLife = new Float32Array(PARTICLES)
   const particlePositions = new Float32Array(PARTICLES * 3).fill(-1e6)
   const particleColors = new Float32Array(PARTICLES * 3)
   const particleGeometry = new THREE.BufferGeometry()
@@ -499,6 +503,12 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
     return texture
   })()
   const particleMaterial = new THREE.PointsMaterial({ vertexColors: true, map: dropTexture, size: 8, sizeAttenuation: false, transparent: true, opacity: 1, alphaTest: 0.05, depthWrite: false })
+  // Las gotas se dibujan como cuadrados de pantalla: en vista oblicua el relieve cercano tapaba su mitad
+  // inferior (se veían como medias lunas). Un pequeño desplazamiento de profundidad hacia la cámara lo evita
+  // sin que se vean a través de las montañas.
+  particleMaterial.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  gl_Position.z -= 0.0015 * gl_Position.w;')
+  }
   const particles = new THREE.Points(particleGeometry, particleMaterial)
   particles.renderOrder = 10
   particles.frustumCulled = false
@@ -618,6 +628,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
   }
   const paintWater = () => {
     if (!sim || !waterPixels || !waterTexture) return
+    refreshActiveCells()
     const raining = sim.time < sim.event.duration_min * 60
     const { cn } = sim.grid
     const q = sim.discharge
@@ -632,28 +643,42 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       waterPixels[o] = rgb[0] * 255
       waterPixels[o + 1] = rgb[1] * 255
       waterPixels[o + 2] = rgb[2] * 255
-      waterPixels[o + 3] = Math.min(1, (0.3 + 0.7 * level) * style.opacity) * 255
+      waterPixels[o + 3] = Math.min(1, (0.55 + 0.45 * level) * style.opacity) * 255
     }
     waterTexture.needsUpdate = true
     paintDrainage()
   }
-  const spawnParticle = (p: number) => {
-    if (!sim) return
+  // Celdas activas (caudal ≥ mínimo de la escala) con peso acumulado según su caudal (escala log): las partículas
+  // nacen en toda la red activa, también cuando quedan pocas celdas con agua (fase de vaciado).
+  let activeCells = new Int32Array(0)
+  let activeWeights = new Float32Array(0)
+  let activeCount = 0
+  const refreshActiveCells = () => {
+    if (!sim) { activeCount = 0; return }
     const { cn } = sim.grid
-    for (let attempt = 0; attempt < 40; attempt++) {
-      const i = Math.floor(Math.random() * cn.length)
-      if (!cn[i]) continue
-      const q = sim.discharge[i]
-      if (q <= 2e-4) continue
-      if (Math.random() < Math.max(0.3, Math.min(1, (Math.log10(q) + 4) / 3))) {
-        particleCell[p] = i
-        particleProgress[p] = Math.random()
-        if (p < TRAILS) trailHistory.fill(NaN, p * TRAIL_POINTS * 3, (p + 1) * TRAIL_POINTS * 3)
-        return
-      }
+    const q = sim.discharge
+    if (activeCells.length !== cn.length) { activeCells = new Int32Array(cn.length); activeWeights = new Float32Array(cn.length) }
+    const scale = style.scale ?? { minimo: 1e-4, maximo: 1 }
+    let total = 0
+    activeCount = 0
+    for (let i = 0; i < cn.length; i++) {
+      if (!cn[i] || !(q[i] >= scale.minimo)) continue
+      // Peso creciente con el caudal: las laderas con flujo laminar reciben algunas gotas y los cauces muchas más.
+      const level = Math.max(0, scalePosition(q[i], scale))
+      total += 0.08 + 4 * level ** 1.5
+      activeCells[activeCount] = i
+      activeWeights[activeCount++] = total
     }
-    particleCell[p] = -1
-    particlePositions[p * 3 + 1] = -1e6
+  }
+  const spawnParticle = (p: number) => {
+    if (!sim || !activeCount) { particleCell[p] = -1; particlePositions[p * 3 + 1] = -1e6; return }
+    const target = Math.random() * activeWeights[activeCount - 1]
+    let lo = 0, hi = activeCount - 1
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (activeWeights[mid] < target) lo = mid + 1; else hi = mid }
+    particleCell[p] = activeCells[lo]
+    particleProgress[p] = Math.random()
+    particleLife[p] = 2 + Math.random() * 6
+    if (p < TRAILS) trailHistory.fill(NaN, p * TRAIL_POINTS * 3, (p + 1) * TRAIL_POINTS * 3)
   }
   const moveParticles = (dtReal: number) => {
     if (!sim) return
@@ -662,7 +687,8 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
     const cell = sim.event.grid.cell_m
     for (let p = 0; p < PARTICLES; p++) {
       let i = particleCell[p]
-      if (i < 0 || sim.discharge[i] <= 1e-4) { if (Math.random() < 0.35) spawnParticle(p); i = particleCell[p]; if (i < 0) continue }
+      particleLife[p] -= dtReal
+      if (i < 0 || particleLife[p] <= 0 || !(sim.discharge[i] >= (style.scale?.minimo ?? 1e-4))) { spawnParticle(p); i = particleCell[p]; if (i < 0) continue }
       const j = downstream[i]
       if (j < 0 || !cn[j]) { spawnParticle(p); continue }
       particleProgress[p] += (velocity[i] * visual * dtReal) / cell
@@ -682,7 +708,7 @@ function createEngine(container: HTMLDivElement, labels: HTMLDivElement, data: C
       const y = y1 + (y2 - y1) * k
       const z = height(x, y).z
       // Elevadas sobre el terreno en proporción a la celda: con celdas de 30 m la malla interpolada las ocultaba.
-      const py = Number.isFinite(z) ? z - Z_REF + Math.max(1.5, cell * 0.15) : -1e6
+      const py = Number.isFinite(z) ? z - Z_REF + Math.max(1.5, cell * 0.5) : -1e6
       particlePositions[p * 3] = x
       particlePositions[p * 3 + 1] = py
       particlePositions[p * 3 + 2] = -y
